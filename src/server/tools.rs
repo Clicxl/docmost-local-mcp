@@ -20,13 +20,19 @@ use crate::{
 impl DocmostMcpServer {
     pub fn new(startup_config: StartupConfig) -> anyhow::Result<Self> {
         let auth_manager = AuthManager::new(startup_config, None)?;
-        let client = crate::docmost_client::DocmostClient::new(auth_manager);
-        Ok(Self {
+        Ok(Self::with_client(
+            crate::docmost_client::DocmostClient::new(auth_manager),
+        ))
+    }
+
+    /// Build the server around a ready-made client (tests seed the session this way).
+    pub fn with_client(client: crate::docmost_client::DocmostClient) -> Self {
+        Self {
             client,
             tool_router: Self::tool_router()
                 + Self::page_write_tool_router()
                 + Self::write_tool_router(),
-        })
+        }
     }
 
     async fn search_pages_results(
