@@ -63,7 +63,7 @@ async fn embed_images(html: &str, base_dir: Option<&str>) -> Result<EmbeddedHtml
     let html = html.to_string();
     tokio::task::spawn_blocking(move || embed_local_images(&html, &base_dir))
         .await
-        .map_err(|e| invalid(format!("image embedding failed: {e}")))?
+        .map_err(|e| internal_error(anyhow::anyhow!("image embedding failed: {e}")))?
         .map_err(|e| invalid(format!("{e:#}")))
 }
 

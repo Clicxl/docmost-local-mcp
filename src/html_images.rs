@@ -6,24 +6,30 @@
 //! WebP; SVG and GIF are embedded unchanged; `https:`, `data:` and other URL sources are left
 //! alone.
 
-use std::path::{Path, PathBuf};
+use std::{
+    io::Cursor,
+    path::{Path, PathBuf},
+};
 
 use anyhow::{Context, Result, bail};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use image::{ExtendedColorType, ImageFormat, codecs::webp::WebPEncoder, imageops::FilterType};
+use image::{
+    DynamicImage, ExtendedColorType, ImageDecoder, ImageFormat, ImageReader,
+    codecs::webp::WebPEncoder, imageops::FilterType, metadata::Orientation,
+};
 use once_cell::sync::Lazy;
 use regex::Regex;
 
 /// Widest embedded raster image; wider ones are scaled down, narrower ones are never enlarged.
 const MAX_WIDTH: u32 = 1600;
 
-// shortcut: regex, not an HTML parser; a `>` inside an attribute value ends the tag early and
-// `&amp;` or `%20` in a path are not decoded. Upgrade if real documents trip on it.
-static IMG_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?is)<img\b[^>]*>").expect("img regex"));
-static SRC_RE: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r#"(?is)(\s)src\s*=\s*(?:"([^"]*)"|'([^']*)')"#).expect("src regex"));
-static SRC_NAME_RE: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r#"(?is)\sdata-src-name\s*=\s*(?:"[^"]*"|'[^']*')"#).expect("data-src-name regex")
+// shortcut: regex, not an HTML parser; `&amp;` or `%20` in a path are not decoded. Upgrade if real
+// documents trip on it. Quoted values may contain `>`.
+static IMG_RE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r#"(?is)<img\b(?:[^>"']|"[^"]*"|'[^']*')*>"#).expect("img regex"));
+static ATTR_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r#"([^\s"'>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?"#)
+        .expect("attribute regex")
 });
 static SCHEME_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"^[A-Za-z][A-Za-z0-9+.-]+:").expect("scheme regex"));
@@ -70,10 +76,26 @@ pub fn embed_local_images(html: &str, base_dir: &Path) -> Result<EmbeddedHtml> {
 }
 
 fn embed_tag(tag: &str, base_dir: &Path, images: &mut Vec<ImageReport>) -> Result<String> {
-    let Some(caps) = SRC_RE.captures(tag) else {
+    // Attributes sit between `<img` and the closing `>` (and an optional self-closing `/`).
+    const NAME_LEN: usize = "<img".len();
+    let body = &tag[NAME_LEN..tag.len() - 1];
+    let body = body.strip_suffix('/').unwrap_or(body);
+    let mut src = None;
+    let mut stale_name = None;
+    for caps in ATTR_RE.captures_iter(body) {
+        let attr = caps.get(0).expect("whole match");
+        let value = caps.get(2).or(caps.get(3)).or(caps.get(4));
+        let key = &caps[1];
+        if key.eq_ignore_ascii_case("src") && src.is_none() {
+            src = Some((attr, value.map_or("", |m| m.as_str())));
+        } else if key.eq_ignore_ascii_case("data-src-name") && stale_name.is_none() {
+            stale_name = Some(attr);
+        }
+    }
+    let Some((src_attr, raw)) = src else {
         return Ok(tag.to_string());
     };
-    let src = caps.get(2).or(caps.get(3)).map_or("", |m| m.as_str());
+    let src = raw.trim();
     if src.is_empty() || is_url(src) {
         return Ok(tag.to_string());
     }
@@ -81,7 +103,8 @@ fn embed_tag(tag: &str, base_dir: &Path, images: &mut Vec<ImageReport>) -> Resul
     let name = path
         .file_name()
         .map_or_else(|| src.to_string(), |n| n.to_string_lossy().into_owned());
-    let bytes = std::fs::read(&path).with_context(|| format!("cannot read image `{src}`"))?;
+    let bytes = std::fs::read(&path)
+        .with_context(|| format!("cannot read image `{src}` (looked at {})", path.display()))?;
     let (uri, format, width, height) =
         to_data_uri(&bytes, &path).with_context(|| format!("cannot embed image `{src}`"))?;
     images.push(ImageReport {
@@ -92,21 +115,35 @@ fn embed_tag(tag: &str, base_dir: &Path, images: &mut Vec<ImageReport>) -> Resul
         bytes: uri.len(),
     });
 
-    // Drop a stale `data-src-name`, then swap the src attribute in place.
-    let tag = SRC_NAME_RE.replace(tag, "");
-    let at = SRC_RE.find(&tag).expect("src still present");
+    // Replace only the src attribute and drop a stale `data-src-name` (with its leading space);
+    // every other byte of the tag stays as written.
     let attr_name = name.replace('&', "&amp;").replace('"', "&quot;");
-    Ok(format!(
-        r#"{}{}src="{uri}" data-src-name="{attr_name}"{}"#,
-        &tag[..at.start()],
-        &caps[1],
-        &tag[at.end()..]
-    ))
+    let mut edits = vec![(
+        src_attr.start(),
+        src_attr.end(),
+        format!(r#"src="{uri}" data-src-name="{attr_name}""#),
+    )];
+    if let Some(stale) = stale_name {
+        let lead = body[..stale.start()].trim_end().len();
+        edits.push((lead, stale.end(), String::new()));
+    }
+    edits.sort_by_key(|e| e.0);
+    let mut out = String::from(&tag[..NAME_LEN]);
+    let mut at = 0;
+    for (start, end, text) in edits {
+        out.push_str(&body[at..start]);
+        out.push_str(&text);
+        at = end;
+    }
+    out.push_str(&body[at..]);
+    out.push_str(&tag[NAME_LEN + body.len()..]);
+    Ok(out)
 }
 
-/// A URL scheme means not ours; a lone drive letter (`C:\`, `C:/`) is a Windows path.
+/// A URL scheme or a protocol-relative `//host` means not ours; a lone drive letter (`C:\`, `C:/`)
+/// and a `\\server\share` path are local.
 fn is_url(src: &str) -> bool {
-    SCHEME_RE.is_match(src)
+    src.starts_with("//") || SCHEME_RE.is_match(src)
 }
 
 fn resolve(src: &str, base_dir: &Path) -> PathBuf {
@@ -148,7 +185,11 @@ fn to_data_uri(bytes: &[u8], path: &Path) -> Result<(String, EmbeddedFormat, u32
 }
 
 fn encode_webp(bytes: &[u8], fmt: ImageFormat) -> Result<(Vec<u8>, u32, u32)> {
-    let mut img = image::load_from_memory_with_format(bytes, fmt)?;
+    let mut decoder = ImageReader::with_format(Cursor::new(bytes), fmt).into_decoder()?;
+    // Phone photos are stored sideways with an EXIF orientation flag; bake it in before resizing.
+    let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+    let mut img = DynamicImage::from_decoder(decoder)?;
+    img.apply_orientation(orientation);
     if img.width() > MAX_WIDTH {
         let (w, h) = (u64::from(img.width()), u64::from(img.height()));
         let height = ((h * u64::from(MAX_WIDTH) + w / 2) / w).max(1) as u32;
@@ -183,5 +224,69 @@ mod tests {
         assert!(!is_url(r"C:\shots\a.png"));
         assert!(!is_url("C:/shots/a.png"));
         assert!(is_url("file:///a.png"));
+    }
+
+    #[test]
+    fn protocol_relative_is_a_url_but_unc_is_a_path() {
+        assert!(is_url("//cdn.x/a.png"));
+        assert!(!is_url(r"\\server\share\a.png"));
+        let html = r#"<img src="//cdn.x/a.png"><img src="  "><img src=" https://x/a.png">"#;
+        let out = embed_local_images(html, Path::new(".")).unwrap();
+        assert_eq!(out.html, html);
+        assert!(out.images.is_empty());
+    }
+
+    fn png(dir: &Path, name: &str) {
+        image::RgbImage::new(2, 2).save(dir.join(name)).unwrap();
+    }
+
+    fn embed_one(html: &str, dir: &Path) -> String {
+        let out = embed_local_images(html, dir).unwrap();
+        assert_eq!(out.images.len(), 1, "{}", out.html);
+        out.html
+    }
+
+    #[test]
+    fn gt_inside_a_quoted_attribute_does_not_end_the_tag() {
+        let dir = tempfile::TempDir::new().unwrap();
+        png(dir.path(), "a.png");
+        let html = embed_one(r#"<img alt="Settings > Users" src="a.png">"#, dir.path());
+        assert!(html.starts_with(r#"<img alt="Settings > Users" src="data:image/webp;base64,"#));
+        assert!(html.ends_with(r#"" data-src-name="a.png">"#), "{html}");
+    }
+
+    #[test]
+    fn src_is_read_by_attribute_name_not_by_text() {
+        let dir = tempfile::TempDir::new().unwrap();
+        png(dir.path(), "a.png");
+        // `src=` inside another attribute's value is not the src.
+        let html = embed_one(r#"<img alt="x src='zz.png'" src="a.png">"#, dir.path());
+        assert!(
+            html.starts_with(r#"<img alt="x src='zz.png'" src="data:"#),
+            "{html}"
+        );
+        // Unquoted, uppercase, self-closing, and a stale data-src-name before the src.
+        let html = embed_one(r#"<IMG data-src-name=old SRC=a.png />"#, dir.path());
+        assert!(
+            html.starts_with(r#"<IMG src="data:image/webp;base64,"#)
+                && html.ends_with(r#"" data-src-name="a.png" />"#)
+                && !html.contains("old"),
+            "{html}"
+        );
+        let html = embed_one(r#"<img src=a.png/>"#, dir.path());
+        assert!(html.ends_with(r#"data-src-name="a.png"/>"#), "{html}");
+    }
+
+    #[test]
+    fn src_is_trimmed_and_a_missing_file_says_where_it_looked() {
+        let dir = tempfile::TempDir::new().unwrap();
+        png(dir.path(), "a.png");
+        embed_one(r#"<img src="  a.png ">"#, dir.path());
+        let err = embed_local_images(r#"<img src="gone.png">"#, dir.path()).unwrap_err();
+        let msg = format!("{err:#}");
+        assert!(
+            msg.contains("gone.png") && msg.contains("looked at"),
+            "{msg}"
+        );
     }
 }

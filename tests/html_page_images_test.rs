@@ -37,7 +37,7 @@ fn create_args(html: &str, base_dir: &Path) -> serde_json::Value {
 /// The uploaded document, the `src` values of its `<img>` tags, and the full `<img>` tags.
 fn uploaded(harness: &Harness) -> (String, Vec<String>) {
     let body = harness.mock.requests_to("/api/html-pages/create")[0].multipart_text();
-    let srcs = regex::Regex::new(r#"<img[^>]* src="([^"]*)""#)
+    let srcs = regex::Regex::new(r#"<img(?:[^>"]|"[^"]*")* src="([^"]*)""#)
         .unwrap()
         .captures_iter(&body)
         .map(|c| c[1].to_string())
@@ -142,6 +142,7 @@ async fn d4_missing_file_fails_naming_it_and_sends_nothing() {
         .expect_err("a missing image fails the call");
 
     assert!(error.to_string().contains("shots/gone.png"), "{error}");
+    assert!(error.to_string().contains("looked at"), "{error}");
     assert!(
         harness
             .mock
@@ -206,4 +207,22 @@ async fn d5_base_dir_resolves_relative_paths_for_create_and_replace() {
         "{}",
         result.text()
     );
+}
+
+#[tokio::test]
+async fn d6_alt_containing_gt_before_src_still_embeds() {
+    let dir = TempDir::new().unwrap();
+    write_png(dir.path(), "a.png", 10, 10);
+    let harness = harness().await;
+
+    harness
+        .call(
+            "create_html_page",
+            create_args(r#"<img alt="Settings > Users" src="a.png">"#, dir.path()),
+        )
+        .await;
+
+    let (body, srcs) = uploaded(&harness);
+    assert!(srcs[0].starts_with("data:image/webp;base64,"), "{body}");
+    assert!(body.contains(r#"alt="Settings > Users""#), "{body}");
 }
