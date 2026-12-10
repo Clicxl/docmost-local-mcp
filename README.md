@@ -54,6 +54,8 @@ If you run your own Docmost and want it available inside Cursor, Claude Desktop,
 - `update_space`: update a space's name, slug, and/or description
 - `create_comment`: add a page-level comment to a page from Markdown
 - `update_comment`: replace an existing comment's body with new Markdown
+- `create_html_page`: create an HTML page (a self-contained HTML document with its own CSS) in a space, optionally under a parent; the title is set from `title`. Scripts, iframes, forms and event handlers are stripped by the server; image `src` must be `https:` or `data:`; max 5 MB
+- `replace_html_page`: replace an HTML page's whole document; a locked page can only be changed by its author or a workspace admin
 
 ## Roadmap
 
