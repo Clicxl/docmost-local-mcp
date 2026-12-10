@@ -224,6 +224,20 @@ pub struct GetHtmlPageInput {
 }
 
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
+pub struct ListHtmlPageVersionsInput {
+    #[schemars(description = "The ID of the HTML page whose versions to list.")]
+    pub page_id: String,
+}
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+pub struct RestoreHtmlPageVersionInput {
+    #[schemars(description = "The ID of the HTML page to restore.")]
+    pub page_id: String,
+    #[schemars(description = "The version ID to restore, from `list_html_page_versions`.")]
+    pub version_id: String,
+}
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
 pub struct GetHtmlPageImagesInput {
     #[schemars(description = "The ID of the HTML page whose images to preview.")]
     pub page_id: String,

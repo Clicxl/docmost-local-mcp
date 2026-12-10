@@ -6,7 +6,7 @@ use crate::{
     html_placeholders::fold,
     types::{
         DocmostComment, DocmostCurrentUserResponse, DocmostPage, DocmostPageListItem,
-        DocmostSearchResult, DocmostUser, HtmlPageContent,
+        DocmostSearchResult, DocmostUser, HtmlPageContent, HtmlPageVersion,
     },
 };
 
@@ -275,6 +275,23 @@ pub fn format_replaced_html_page(
         format!("Lock: {lock}"),
     ]
     .join("\n")
+}
+
+/// Versions as the server returns them (newest first), one line each.
+pub fn format_html_page_versions(page_id: &str, versions: &[HtmlPageVersion]) -> String {
+    if versions.is_empty() {
+        return format!("HTML page `{page_id}` has no earlier versions.");
+    }
+    let mut lines = vec![format!("Versions of HTML page `{page_id}`, newest first:")];
+    lines.extend(versions.iter().map(|v| {
+        format!(
+            "- `{}` · {} · {}",
+            v.id,
+            v.created_at,
+            v.created_by_name.as_deref().unwrap_or("unknown")
+        )
+    }));
+    lines.join("\n")
 }
 
 /// A page id, its lock state and the folded HTML in a fenced block.
