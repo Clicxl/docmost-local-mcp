@@ -1,12 +1,24 @@
 use anyhow::{Context, Result, anyhow};
 use serde_json::Value;
 
-use super::{CursorListResult, normalize_cursor_list_result};
+use super::{CursorListResult, PageLockedError, normalize_cursor_list_result};
 use crate::{
+    auth::manager::safe_read_response_text,
     debug::debug_log,
     position::generate_jittered_key_between,
-    types::{DocmostComment, DocmostPage, DocmostPageListItem, DocmostSpace},
+    types::{DocmostComment, DocmostPage, DocmostPageListItem, DocmostSpace, HtmlPageContent},
 };
+
+/// A multipart form holding the HTML document as the `file` part. Docmost validates the
+/// type by extension, so the name MUST end in `.html`.
+fn html_form(html: &str) -> Result<reqwest::multipart::Form> {
+    Ok(reqwest::multipart::Form::new().part(
+        "file",
+        reqwest::multipart::Part::bytes(html.as_bytes().to_vec())
+            .file_name("page.html")
+            .mime_str("text/html")?,
+    ))
+}
 
 /// Write operations (page create/update + structural moves). Split from the read
 /// methods to keep each file within the size limit; all share `DocmostClient`'s
@@ -51,37 +63,89 @@ impl super::DocmostClient {
 
     /// Upload a Markdown document to Docmost's import endpoint, creating a new page with
     /// fully-persisted body content (`content` + `textContent` + `ydoc`). Sends a
-    /// multipart form with a `spaceId` text field and a `file` part (the `.md` bytes);
-    /// mirrors [`Self::request`]'s bearer auth and single 401-retry.
+    /// multipart form with a `spaceId` text field and a `file` part (the `.md` bytes).
     pub async fn import_markdown_page(
         &self,
         space_id: &str,
         markdown: &str,
     ) -> Result<DocmostPage> {
-        let endpoint = "/api/pages/import";
+        let response = self
+            .send_multipart("/api/pages/import", || {
+                Ok(reqwest::multipart::Form::new()
+                    .text("spaceId", space_id.to_string())
+                    .part(
+                        "file",
+                        reqwest::multipart::Part::bytes(markdown.as_bytes().to_vec())
+                            // Docmost validates the import type by file extension, not MIME,
+                            // so the name MUST end in `.md`.
+                            .file_name("page.md")
+                            .mime_str("text/markdown")?,
+                    ))
+            })
+            .await?;
+        super::parse_response(response).await
+    }
+
+    /// Create an HTML page from a complete document (`POST /api/html-pages/create`). The
+    /// server takes the page title from the document's `<title>`.
+    pub async fn create_html_page(
+        &self,
+        space_id: &str,
+        parent_page_id: Option<&str>,
+        html: &str,
+    ) -> Result<DocmostPage> {
+        let response = self
+            .send_multipart("/api/html-pages/create", || {
+                let mut form = html_form(html)?.text("spaceId", space_id.to_string());
+                if let Some(parent_page_id) = parent_page_id {
+                    form = form.text("parentPageId", parent_page_id.to_string());
+                }
+                Ok(form)
+            })
+            .await?;
+        super::parse_response(response).await
+    }
+
+    /// Replace an HTML page's whole document (`POST /api/html-pages/replace`). A 403 caused
+    /// by the page lock surfaces as a [`PageLockedError`] the caller can downcast to.
+    pub async fn replace_html_page(&self, page_id: &str, html: &str) -> Result<HtmlPageContent> {
+        let response = self
+            .send_multipart("/api/html-pages/replace", || {
+                Ok(html_form(html)?.text("pageId", page_id.to_string()))
+            })
+            .await?;
+        if response.status() == reqwest::StatusCode::FORBIDDEN {
+            let details = safe_read_response_text(response).await;
+            if details.to_lowercase().contains("locked") {
+                return Err(PageLockedError {
+                    page_id: page_id.to_string(),
+                }
+                .into());
+            }
+            return Err(anyhow!(
+                "Docmost API request failed (403 Forbidden). {details}"
+            ));
+        }
+        super::parse_response(response).await
+    }
+
+    /// POST a multipart form with bearer auth and a single 401-retry. A multipart `Form`
+    /// cannot be cloned, so `build_form` is called again for each attempt.
+    async fn send_multipart(
+        &self,
+        endpoint: &str,
+        build_form: impl Fn() -> Result<reqwest::multipart::Form>,
+    ) -> Result<reqwest::Response> {
         let mut session = self.auth_manager.get_authenticated_session().await?;
         let mut retry_on_unauthorized = true;
 
         loop {
-            // A multipart Form cannot be cloned, so it is rebuilt for each attempt.
-            let form = reqwest::multipart::Form::new()
-                .text("spaceId", space_id.to_string())
-                .part(
-                    "file",
-                    reqwest::multipart::Part::bytes(markdown.as_bytes().to_vec())
-                        // Docmost validates the import type by file extension, not MIME,
-                        // so the name MUST end in `.md`.
-                        .file_name("page.md")
-                        .mime_str("text/markdown")?,
-                );
-
             debug_log(
                 "api",
-                "Importing Docmost page",
+                "Uploading to Docmost API",
                 Some(&serde_json::json!({
                     "endpoint": endpoint,
                     "baseUrl": session.base_url,
-                    "spaceId": space_id,
                     "retryOnUnauthorized": retry_on_unauthorized
                 })),
             );
@@ -90,7 +154,7 @@ impl super::DocmostClient {
                 .http
                 .post(format!("{}{}", session.base_url, endpoint))
                 .bearer_auth(&session.token)
-                .multipart(form)
+                .multipart(build_form()?)
                 .send()
                 .await
                 .with_context(|| format!("Failed to call {endpoint}"))?;
@@ -101,7 +165,7 @@ impl super::DocmostClient {
                 continue;
             }
 
-            return super::parse_response(response).await;
+            return Ok(response);
         }
     }
 
