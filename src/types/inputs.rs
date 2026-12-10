@@ -224,6 +224,22 @@ pub struct GetHtmlPageInput {
 }
 
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
+pub struct GetHtmlPageImagesInput {
+    #[schemars(description = "The ID of the HTML page whose images to preview.")]
+    pub page_id: String,
+    #[schemars(
+        description = "1-based image indexes, as shown by `get_html_page` (`img-N`). Returned in the order given. Default: every embedded image."
+    )]
+    #[serde(default)]
+    pub indexes: Option<Vec<usize>>,
+    #[schemars(
+        description = "Scale images wider than this down to this width in pixels; narrower ones keep their size. Default 800."
+    )]
+    #[serde(default)]
+    pub max_width: Option<u32>,
+}
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
 pub struct ReplaceHtmlPageInput {
     #[schemars(description = "The ID of the existing HTML page to rewrite.")]
     pub page_id: String,

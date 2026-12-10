@@ -26,6 +26,9 @@ pub struct FoldedImage {
     pub height: u32,
     /// Length of `data_uri`.
     pub bytes: usize,
+    pub alt: Option<String>,
+    /// The `data-src-name` attribute.
+    pub src_name: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,6 +53,13 @@ pub fn fold(html: &str) -> Folded {
             .and_then(|c| c.get(2).or(c.get(3)).or(c.get(4)));
         let Some(src) = src else { continue };
         let uri = src.as_str();
+        let attr = |name: &str| {
+            ATTR_RE
+                .captures_iter(body)
+                .find(|c| c[1].eq_ignore_ascii_case(name))
+                .and_then(|c| c.get(2).or(c.get(3)).or(c.get(4)))
+                .map(|m| m.as_str().to_string())
+        };
         let Some(mime) = uri
             .get(.."data:image/".len())
             .filter(|p| p.eq_ignore_ascii_case("data:image/"))
@@ -82,6 +92,8 @@ pub fn fold(html: &str) -> Folded {
             width,
             height,
             bytes: uri.len(),
+            alt: attr("alt"),
+            src_name: attr("data-src-name"),
         });
     }
     view.push_str(&html[last..]);

@@ -21,7 +21,10 @@ use crate::{
         DocmostMcpServer, internal_error,
         render::{format_created_html_page, format_html_page, format_replaced_html_page},
     },
-    types::{CreateHtmlPageInput, EditHtmlPageInput, GetHtmlPageInput, ReplaceHtmlPageInput},
+    types::{
+        CreateHtmlPageInput, EditHtmlPageInput, GetHtmlPageImagesInput, GetHtmlPageInput,
+        ReplaceHtmlPageInput,
+    },
 };
 
 static TITLE_RE: Lazy<Regex> =
@@ -122,6 +125,24 @@ async fn upload_replacement(
         }
         Err(error) => Err(internal_error(error)),
     }
+}
+
+/// Decode one folded image and return it as a PNG no wider than `max_width`.
+fn preview_png(data_uri: &str, max_width: u32) -> anyhow::Result<Vec<u8>> {
+    use anyhow::Context;
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let payload = data_uri.split_once(',').context("malformed data URI")?.1;
+    let bytes = STANDARD.decode(payload).context("invalid base64")?;
+    let mut img = image::load_from_memory(&bytes).context("undecodable image")?;
+    if img.width() > max_width {
+        // `max(1)` keeps an extreme aspect ratio from rounding to a zero height.
+        let height =
+            (u64::from(img.height()) * u64::from(max_width) / u64::from(img.width())).max(1) as u32;
+        img = img.resize_exact(max_width, height, image::imageops::FilterType::Triangle);
+    }
+    let mut png = std::io::Cursor::new(Vec::new());
+    img.write_to(&mut png, image::ImageFormat::Png)?;
+    Ok(png.into_inner())
 }
 
 #[tool_router(router = html_page_tool_router, vis = "pub(crate)")]
@@ -314,6 +335,86 @@ impl DocmostMcpServer {
             .await
             .map_err(internal_error)?;
         Ok(format_html_page(&input.page_id, &content))
+    }
+
+    #[tool(
+        name = "get_html_page_images",
+        description = "See the screenshots of a Docmost HTML page in one call: returns the \
+                       page's embedded images as small PNG previews, each after a text line \
+                       `img-N · data-src-name · alt`. `indexes` are the 1-based `img-N` numbers \
+                       `get_html_page` shows (default: all images, in page order). Images wider \
+                       than `max_width` (default 800) are scaled down; narrower ones are never \
+                       enlarged. SVG images are not previewed.",
+        annotations(title = "Get Docmost HTML Page Images", read_only_hint = true)
+    )]
+    async fn get_html_page_images(
+        &self,
+        Parameters(input): Parameters<GetHtmlPageImagesInput>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let stored = self
+            .client
+            .get_html_page(&input.page_id)
+            .await
+            .map_err(internal_error)?;
+        let images = fold(&stored.html).images;
+        let count = images.len();
+        if count == 0 {
+            return Ok(CallToolResult::success(vec![Content::text(
+                "This page has no embedded images.",
+            )]));
+        }
+        let picked: Vec<_> = match &input.indexes {
+            None => images,
+            Some(indexes) => {
+                let mut picked = Vec::new();
+                for &i in indexes {
+                    let image = i
+                        .checked_sub(1)
+                        .and_then(|n| images.get(n))
+                        .ok_or_else(|| {
+                            ErrorData::invalid_params(
+                                format!(
+                                    "index {i} is out of range: this page has images 1-{count}"
+                                ),
+                                None,
+                            )
+                        })?;
+                    picked.push(image.clone());
+                }
+                picked
+            }
+        };
+        let max_width = input.max_width.unwrap_or(800).max(1);
+        let mut content = Vec::new();
+        for image in picked {
+            let label = format!(
+                "img-{} · {} · {}",
+                image.index,
+                image.src_name.as_deref().unwrap_or("-"),
+                image.alt.as_deref().unwrap_or("-")
+            );
+            // shortcut: SVG is not rasterized (no SVG renderer dependency); add one if agents need to see SVGs.
+            if image.format == "svg" {
+                content.push(Content::text(format!(
+                    "{label}\nSVG, not previewed ({} bytes)",
+                    image.bytes
+                )));
+                continue;
+            }
+            let uri = image.data_uri;
+            let png = tokio::task::spawn_blocking(move || preview_png(&uri, max_width))
+                .await
+                .map_err(|e| internal_error(anyhow::anyhow!("image preview failed: {e}")))?;
+            match png {
+                Ok(png) => {
+                    use base64::{Engine, engine::general_purpose::STANDARD};
+                    content.push(Content::text(label));
+                    content.push(Content::image(STANDARD.encode(png), "image/png"));
+                }
+                Err(e) => content.push(Content::text(format!("{label}\nnot previewed: {e:#}"))),
+            }
+        }
+        Ok(CallToolResult::success(content))
     }
 }
 
