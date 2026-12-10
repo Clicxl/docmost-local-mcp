@@ -9,10 +9,17 @@ use crate::{
     types::{DocmostComment, DocmostPage, DocmostPageListItem, DocmostSpace, HtmlPageContent},
 };
 
-/// A multipart form holding the HTML document as the `file` part. Docmost validates the
-/// type by extension, so the name MUST end in `.html`.
-fn html_form(html: &str) -> Result<reqwest::multipart::Form> {
-    Ok(reqwest::multipart::Form::new().part(
+/// A multipart form of text `fields` followed by the HTML document as the `file` part.
+/// Docmost reads `file.fields` via @fastify/multipart, which only holds fields parsed before
+/// the file, so the file MUST come last. It validates the type by extension, so the name MUST
+/// end in `.html`.
+fn html_form(fields: &[(&str, String)], html: &str) -> Result<reqwest::multipart::Form> {
+    let form = fields
+        .iter()
+        .fold(reqwest::multipart::Form::new(), |form, (name, value)| {
+            form.text(name.to_string(), value.clone())
+        });
+    Ok(form.part(
         "file",
         reqwest::multipart::Part::bytes(html.as_bytes().to_vec())
             .file_name("page.html")
@@ -96,11 +103,11 @@ impl super::DocmostClient {
     ) -> Result<DocmostPage> {
         let response = self
             .send_multipart("/api/html-pages/create", || {
-                let mut form = html_form(html)?.text("spaceId", space_id.to_string());
+                let mut fields = vec![("spaceId", space_id.to_string())];
                 if let Some(parent_page_id) = parent_page_id {
-                    form = form.text("parentPageId", parent_page_id.to_string());
+                    fields.push(("parentPageId", parent_page_id.to_string()));
                 }
-                Ok(form)
+                html_form(&fields, html)
             })
             .await?;
         super::parse_response(response).await
@@ -111,7 +118,7 @@ impl super::DocmostClient {
     pub async fn replace_html_page(&self, page_id: &str, html: &str) -> Result<HtmlPageContent> {
         let response = self
             .send_multipart("/api/html-pages/replace", || {
-                Ok(html_form(html)?.text("pageId", page_id.to_string()))
+                html_form(&[("pageId", page_id.to_string())], html)
             })
             .await?;
         if response.status() == reqwest::StatusCode::FORBIDDEN {

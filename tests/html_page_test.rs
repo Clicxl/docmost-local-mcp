@@ -35,6 +35,13 @@ async fn create_html_page_uploads_html_with_title_and_ids() {
         body.contains("name=\"parentPageId\"\r\n\r\nparent-1"),
         "{body}"
     );
+    // Text fields must precede the file part (@fastify/multipart only sees earlier fields).
+    let file_at = body.find("name=\"file\"").unwrap();
+    assert!(body.find("name=\"spaceId\"").unwrap() < file_at, "{body}");
+    assert!(
+        body.find("name=\"parentPageId\"").unwrap() < file_at,
+        "{body}"
+    );
     // The title arg wins over the document's own <title>.
     assert!(body.contains("<title>Click Through</title>"), "{body}");
     assert!(!body.contains("Old Title"), "{body}");
@@ -96,6 +103,10 @@ async fn replace_html_page_uploads_file_and_reports_size_and_lock() {
     );
     assert!(body.contains("<p>new body</p>"), "{body}");
     assert!(body.contains("name=\"pageId\"\r\n\r\npage-7"), "{body}");
+    assert!(
+        body.find("name=\"pageId\"").unwrap() < body.find("name=\"file\"").unwrap(),
+        "{body}"
+    );
 
     let text = result.text();
     assert!(text.contains("`page-7`"), "{text}");
@@ -143,4 +154,28 @@ async fn replace_html_page_other_403_is_a_normal_error() {
         .await
         .expect_err("a non-lock 403 is a tool error");
     assert!(error.to_string().contains("403"), "{error}");
+}
+
+#[tokio::test]
+async fn create_html_page_rejects_a_blank_title_without_calling_docmost() {
+    let harness = spawn_harness().await;
+    harness.mock.on("/api/html-pages/create", 200, page_row());
+
+    let error = harness
+        .try_call(
+            "create_html_page",
+            json!({ "space_id": "space-1", "title": "  ", "html": "<p>x</p>" }),
+        )
+        .await
+        .expect_err("a blank title is invalid");
+    assert!(
+        error.to_string().contains("title must not be empty"),
+        "{error}"
+    );
+    assert!(
+        harness
+            .mock
+            .requests_to("/api/html-pages/create")
+            .is_empty()
+    );
 }

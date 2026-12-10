@@ -4,7 +4,7 @@
 //! server's router in `with_client`) to keep each tools file within the size limit.
 
 use once_cell::sync::Lazy;
-use regex::{NoExpand, Regex};
+use regex::Regex;
 use rmcp::{
     handler::server::wrapper::Parameters,
     model::{CallToolResult, Content, ErrorData},
@@ -22,21 +22,24 @@ use crate::{
 
 static TITLE_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"(?is)<title\b[^>]*>.*?</title\s*>").expect("valid title regex"));
+static HEAD_END_RE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"(?i)</head|<body").expect("valid head end regex"));
 static HEAD_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"(?i)<head\b[^>]*>").expect("valid head regex"));
 
-/// Set the document's `<title>`: replace the first existing one, else insert one right after
-/// the opening `<head>`, else prepend it. `&`, `<` and `>` in `title` are escaped.
-// shortcut: regex, not an HTML parser, so a `<title>` inside a comment or inline SVG that
-// precedes the real one would be picked; upgrade if that ever shows up in real documents.
+/// Set the document's `<title>`: replace the first existing one in the head region, else insert
+/// one right after the opening `<head>`, else prepend it. `&`, `<` and `>` in `title` are escaped.
+// shortcut: regex, not an HTML parser; the head region ends at the first `</head` or `<body`, so
+// a `<title>` inside a head comment would still be picked; upgrade if that shows up in real documents.
 pub fn set_html_title(html: &str, title: &str) -> String {
     let escaped = title
         .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;");
     let tag = format!("<title>{escaped}</title>");
-    if TITLE_RE.is_match(html) {
-        return TITLE_RE.replace(html, NoExpand(&tag)).into_owned();
+    let end = HEAD_END_RE.find(html).map_or(html.len(), |m| m.start());
+    if let Some(old) = TITLE_RE.find(&html[..end]) {
+        return format!("{}{tag}{}", &html[..old.start()], &html[old.end()..]);
     }
     if let Some(head) = HEAD_RE.find(html) {
         return format!("{}{tag}{}", &html[..head.end()], &html[head.end()..]);
@@ -65,6 +68,12 @@ impl DocmostMcpServer {
         &self,
         Parameters(input): Parameters<CreateHtmlPageInput>,
     ) -> Result<String, ErrorData> {
+        if input.title.trim().is_empty() {
+            return Err(ErrorData::invalid_params(
+                "title must not be empty".to_string(),
+                None,
+            ));
+        }
         let html = set_html_title(&input.html, &input.title);
         let page = self
             .client
@@ -136,6 +145,17 @@ mod tests {
         assert_eq!(
             set_html_title("<header>h</header>", "T"),
             "<title>T</title><header>h</header>"
+        );
+    }
+
+    #[test]
+    fn ignores_svg_title_in_body_and_adds_head_title() {
+        assert_eq!(
+            set_html_title(
+                "<html><head></head><body><svg><title>icon</title></svg></body></html>",
+                "T"
+            ),
+            "<html><head><title>T</title></head><body><svg><title>icon</title></svg></body></html>"
         );
     }
 
