@@ -3,6 +3,7 @@ use regex::Regex;
 
 use crate::{
     html_images::ImageReport,
+    html_placeholders::fold,
     types::{
         DocmostComment, DocmostCurrentUserResponse, DocmostPage, DocmostPageListItem,
         DocmostSearchResult, DocmostUser, HtmlPageContent,
@@ -272,6 +273,23 @@ pub fn format_replaced_html_page(
         format!("Stored size: {}", format_size(content.html.len())),
         format_embedded_images(images),
         format!("Lock: {lock}"),
+    ]
+    .join("\n")
+}
+
+/// A page id, its lock state and the folded HTML in a fenced block.
+pub fn format_html_page(page_id: &str, content: &HtmlPageContent) -> String {
+    let folded = fold(&content.html);
+    let yes_no = |b: bool| if b { "yes" } else { "no" };
+    [
+        format!("Page ID: `{page_id}`"),
+        format!("Locked: {}", yes_no(content.locked_by_id.is_some())),
+        format!("Can change lock: {}", yes_no(content.can_manage_lock)),
+        format!("Images: {}", folded.images.len()),
+        String::new(),
+        "```html".to_string(),
+        folded.view,
+        "```".to_string(),
     ]
     .join("\n")
 }
