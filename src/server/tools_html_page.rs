@@ -1,4 +1,4 @@
-//! HTML page write tools: `create_html_page` and `replace_html_page`.
+//! HTML page tools: `create_html_page`, `replace_html_page`, `edit_html_page` and `get_html_page`.
 //!
 //! In their own `#[tool_router]` impl (a named `html_page_tool_router`, merged into the
 //! server's router in `with_client`) to keep each tools file within the size limit.
@@ -14,13 +14,14 @@ use rmcp::{
 };
 
 use crate::{
-    docmost_client::PageLockedError,
+    docmost_client::{DocmostClient, PageLockedError},
     html_images::{EmbeddedHtml, ImageReport, embed_local_images},
+    html_placeholders::{fold, unfold},
     server::{
         DocmostMcpServer, internal_error,
         render::{format_created_html_page, format_html_page, format_replaced_html_page},
     },
-    types::{CreateHtmlPageInput, GetHtmlPageInput, ReplaceHtmlPageInput},
+    types::{CreateHtmlPageInput, EditHtmlPageInput, GetHtmlPageInput, ReplaceHtmlPageInput},
 };
 
 static TITLE_RE: Lazy<Regex> =
@@ -55,16 +56,24 @@ const HTML_PAGE_MAX_BYTES: usize = 5 * 1024 * 1024;
 
 /// Refuse a document over [`HTML_PAGE_MAX_BYTES`], listing the largest embedded images, before
 /// anything is sent to Docmost. `html` must be exactly what would be uploaded.
-fn check_size_cap(html: &str, images: &[ImageReport]) -> Result<(), ErrorData> {
+fn check_size_cap(
+    html: &str,
+    images: &[ImageReport],
+    kept: &[(String, usize)],
+) -> Result<(), ErrorData> {
     if html.len() <= HTML_PAGE_MAX_BYTES {
         return Ok(());
     }
-    let mut largest: Vec<&ImageReport> = images.iter().collect();
-    largest.sort_by_key(|i| std::cmp::Reverse(i.bytes));
+    let mut largest: Vec<(&str, usize)> = images
+        .iter()
+        .map(|i| (i.name.as_str(), i.bytes))
+        .chain(kept.iter().map(|(name, bytes)| (name.as_str(), *bytes)))
+        .collect();
+    largest.sort_by_key(|i| std::cmp::Reverse(i.1));
     let list: Vec<String> = largest
         .iter()
         .take(5)
-        .map(|i| format!("- {} ({} bytes)", i.name, i.bytes))
+        .map(|(name, bytes)| format!("- {name} ({bytes} bytes)"))
         .collect();
     let mut message = format!(
         "the page is {} bytes after embedding images, over the {HTML_PAGE_MAX_BYTES} byte (5 MiB) limit.",
@@ -94,6 +103,25 @@ async fn embed_images(html: &str, base_dir: Option<&str>) -> Result<EmbeddedHtml
         .await
         .map_err(|e| internal_error(anyhow::anyhow!("image embedding failed: {e}")))?
         .map_err(|e| invalid(format!("{e:#}")))
+}
+
+/// Send `embedded` to `html-pages/replace` and format the result; a lock refusal is a tool error.
+async fn upload_replacement(
+    client: &DocmostClient,
+    page_id: &str,
+    embedded: &EmbeddedHtml,
+) -> Result<CallToolResult, ErrorData> {
+    match client.replace_html_page(page_id, &embedded.html).await {
+        Ok(content) => Ok(CallToolResult::success(vec![Content::text(
+            format_replaced_html_page(page_id, &content, &embedded.images),
+        )])),
+        Err(error) if error.is::<PageLockedError>() => {
+            Ok(CallToolResult::error(vec![Content::text(format!(
+                "Page {page_id} is locked. Only its author or a workspace admin can change it."
+            ))]))
+        }
+        Err(error) => Err(internal_error(error)),
+    }
 }
 
 #[tool_router(router = html_page_tool_router, vis = "pub(crate)")]
@@ -131,7 +159,7 @@ impl DocmostMcpServer {
         }
         let embedded = embed_images(&input.html, input.base_dir.as_deref()).await?;
         let html = set_html_title(&embedded.html, &input.title);
-        check_size_cap(&html, &embedded.images)?;
+        check_size_cap(&html, &embedded.images, &[])?;
         let page = self
             .client
             .create_html_page(&input.space_id, input.parent_page_id.as_deref(), &html)
@@ -172,23 +200,97 @@ impl DocmostMcpServer {
         Parameters(input): Parameters<ReplaceHtmlPageInput>,
     ) -> Result<CallToolResult, ErrorData> {
         let embedded = embed_images(&input.html, input.base_dir.as_deref()).await?;
-        check_size_cap(&embedded.html, &embedded.images)?;
-        match self
-            .client
-            .replace_html_page(&input.page_id, &embedded.html)
-            .await
-        {
-            Ok(content) => Ok(CallToolResult::success(vec![Content::text(
-                format_replaced_html_page(&input.page_id, &content, &embedded.images),
-            )])),
-            Err(error) if error.is::<PageLockedError>() => {
-                Ok(CallToolResult::error(vec![Content::text(format!(
-                    "Page {} is locked. Only its author or a workspace admin can change it.",
-                    input.page_id
-                ))]))
-            }
-            Err(error) => Err(internal_error(error)),
+        check_size_cap(&embedded.html, &embedded.images, &[])?;
+        upload_replacement(&self.client, &input.page_id, &embedded).await
+    }
+
+    #[tool(
+        name = "edit_html_page",
+        description = "Fix an existing Docmost HTML page with small exact find-and-replace edits \
+                       instead of resending the whole page. Edit the placeholder view that \
+                       `get_html_page` returns: each `old_text` must occur exactly once at the \
+                       point it is applied (edits run in order), or nothing is sent. Leave the \
+                       `data:…[img-N, …]` placeholder tokens intact: untouched images are \
+                       stored byte for byte; an edited or partly deleted token is refused as a \
+                       damaged image placeholder. To swap an image, set its `src` to a local \
+                       file path (embedded like in `replace_html_page`, resolved against \
+                       `base_dir`, and the same alt text rule applies). To remove an image, \
+                       delete its whole <img> tag. The 5 MiB limit and page lock rules are the \
+                       same as for `replace_html_page`.",
+        annotations(
+            title = "Edit Docmost HTML Page",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = true
+        )
+    )]
+    async fn edit_html_page(
+        &self,
+        Parameters(input): Parameters<EditHtmlPageInput>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let invalid = |message: String| ErrorData::invalid_params(message, None);
+        if input.edits.is_empty() {
+            return Err(invalid("edits must not be empty".into()));
         }
+        let stored = self
+            .client
+            .get_html_page(&input.page_id)
+            .await
+            .map_err(internal_error)?;
+        let folded = fold(&stored.html);
+        let mut view = folded.view.clone();
+        for (n, edit) in input.edits.iter().enumerate() {
+            let label = || {
+                let excerpt: String = edit.old_text.chars().take(40).collect();
+                format!("edit {} (`{excerpt}`)", n + 1)
+            };
+            if edit.old_text.is_empty() {
+                return Err(invalid(format!("{}: old_text must not be empty", label())));
+            }
+            let first = view.find(&edit.old_text);
+            // Overlapping hits count too, so "aa" in "aaa" is ambiguous.
+            let second = first.and_then(|at| {
+                let step = view[at..].chars().next().map_or(1, char::len_utf8);
+                view[at + step..].find(&edit.old_text)
+            });
+            let Some(at) = first else {
+                return Err(invalid(format!(
+                    "{} matched 0 times; old_text must match the get_html_page view exactly once",
+                    label()
+                )));
+            };
+            if second.is_some() {
+                return Err(invalid(format!(
+                    "{} matched more than once; add surrounding text so it matches exactly once",
+                    label()
+                )));
+            }
+            let end = at + edit.old_text.len();
+            for image in &folded.images {
+                if let Some(s) = view.find(&image.token) {
+                    let e = s + image.token.len();
+                    if at < e && s < end && !(at <= s && e <= end) {
+                        return Err(invalid(format!(
+                            "{} is a damaged image placeholder (img-{}): an edit must cover a whole token or none of it",
+                            label(),
+                            image.index
+                        )));
+                    }
+                }
+            }
+            view.replace_range(at..at + edit.old_text.len(), &edit.new_text);
+        }
+        let html = unfold(&view, &folded).map_err(|e| invalid(format!("{e:#}")))?;
+        let embedded = embed_images(&html, input.base_dir.as_deref()).await?;
+        let kept: Vec<(String, usize)> = folded
+            .images
+            .iter()
+            .filter(|i| embedded.html.contains(&i.data_uri))
+            .map(|i| (format!("img-{}", i.index), i.bytes))
+            .collect();
+        check_size_cap(&embedded.html, &embedded.images, &kept)?;
+        upload_replacement(&self.client, &input.page_id, &embedded).await
     }
 
     #[tool(
