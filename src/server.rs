@@ -9,6 +9,7 @@ use crate::docmost_client::DocmostClient;
 
 mod render;
 mod tools;
+mod tools_html_page;
 mod tools_page_write;
 mod tools_write;
 
@@ -23,7 +24,7 @@ impl ServerHandler for DocmostMcpServer {
     fn get_info(&self) -> ServerInfo {
         ServerInfo {
             instructions: Some(
-                "Docmost MCP server for listing spaces, searching docs, and fetching pages, plus creating and updating pages from Markdown, organizing pages (duplicate, move, and copy or move between spaces), creating or updating spaces, and adding or updating page comments."
+                "Docmost MCP server for listing spaces, searching docs, and fetching pages, plus creating and updating pages from Markdown, organizing pages (duplicate, move, and copy or move between spaces), creating or updating spaces, adding or updating page comments, and creating or replacing HTML pages (self-contained HTML documents with their own CSS) with create_html_page and replace_html_page."
                     .into(),
             ),
             capabilities: ServerCapabilities::builder().enable_tools().build(),

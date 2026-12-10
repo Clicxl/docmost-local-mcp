@@ -44,6 +44,21 @@ pub struct CursorListResult<T> {
 
 mod writes;
 
+/// The server refused a write because the page is locked (HTTP 403 "This page is locked").
+/// Tools downcast to this to show a plain message instead of an HTTP dump.
+#[derive(Debug)]
+pub struct PageLockedError {
+    pub page_id: String,
+}
+
+impl std::fmt::Display for PageLockedError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Page {} is locked.", self.page_id)
+    }
+}
+
+impl std::error::Error for PageLockedError {}
+
 impl DocmostClient {
     pub fn new(auth_manager: AuthManager) -> Self {
         Self {

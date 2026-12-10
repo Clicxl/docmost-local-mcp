@@ -194,3 +194,30 @@ pub struct UpdateCommentInput {
     )]
     pub markdown: String,
 }
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+pub struct CreateHtmlPageInput {
+    #[schemars(description = "The Docmost space ID (UUID) to create the HTML page in.")]
+    pub space_id: String,
+    #[schemars(
+        description = "Page title. It is written into the document's <title>, replacing any existing one."
+    )]
+    pub title: String,
+    #[schemars(
+        description = "The full HTML document, with its own CSS in <style>. Scripts, iframes, forms and event handlers are stripped; image src must be https: or data:. Max 5 MB."
+    )]
+    pub html: String,
+    #[serde(default)]
+    #[schemars(description = "Optional parent page ID to nest this page under.")]
+    pub parent_page_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+pub struct ReplaceHtmlPageInput {
+    #[schemars(description = "The ID of the existing HTML page to rewrite.")]
+    pub page_id: String,
+    #[schemars(
+        description = "The full replacement HTML document, with its own CSS in <style>. Scripts, iframes, forms and event handlers are stripped; image src must be https: or data:. Max 5 MB."
+    )]
+    pub html: String,
+}

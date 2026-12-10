@@ -127,6 +127,16 @@ pub struct DocmostPage {
     pub content: Option<Value>,
 }
 
+/// Result of `POST /api/html-pages/replace`: the stored document plus its lock state.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct HtmlPageContent {
+    pub html: String,
+    pub locked_by_id: Option<String>,
+    #[serde(default)]
+    pub can_manage_lock: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct DocmostPageSpace {

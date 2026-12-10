@@ -53,6 +53,8 @@ async fn server_lists_expected_tools() -> Result<()> {
         "update_space",
         "create_comment",
         "update_comment",
+        "create_html_page",
+        "replace_html_page",
     ] {
         assert!(
             tool_names.iter().any(|name| name == expected),
@@ -63,7 +65,7 @@ async fn server_lists_expected_tools() -> Result<()> {
     // Exactly the expected surface: no accidental extra/duplicate registration.
     assert_eq!(
         tool_names.len(),
-        20,
+        22,
         "unexpected tool count: {tool_names:?}"
     );
     let mut unique = tool_names.clone();
@@ -184,6 +186,11 @@ async fn server_required_input_fields_are_present() -> Result<()> {
         ("create_comment", "markdown"),
         ("update_comment", "comment_id"),
         ("update_comment", "markdown"),
+        ("create_html_page", "space_id"),
+        ("create_html_page", "title"),
+        ("create_html_page", "html"),
+        ("replace_html_page", "page_id"),
+        ("replace_html_page", "html"),
     ] {
         let tool = tools
             .tools
