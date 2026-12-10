@@ -64,19 +64,28 @@ impl CapturedRequest {
     }
 }
 
-type Routes = HashMap<String, VecDeque<(StatusCode, Value)>>;
+type Canned = (StatusCode, Value);
+
+/// Responses queued for one path, plus the last one served (reused once the queue drains).
+#[derive(Default)]
+struct Route {
+    queue: VecDeque<Canned>,
+    last: Option<Canned>,
+}
 
 /// A mock Docmost: records every request and answers from a per-path response queue.
 #[derive(Clone, Default)]
 pub struct MockDocmost {
     requests: Arc<Mutex<Vec<CapturedRequest>>>,
-    routes: Arc<Mutex<Routes>>,
+    routes: Arc<Mutex<HashMap<String, Route>>>,
 }
 
 impl MockDocmost {
-    /// Queue a canned response for `path`. Responses are served in order; the last one for a
-    /// path is sticky (reused), so `on(p, 401, ..)` then `on(p, 200, ..)` gives 401 once and
-    /// 200 forever after. Unregistered paths return 404 `{"message":"no mock route"}`.
+    /// Queue a canned response for `path`. Responses are served in order; once the queue
+    /// drains the last one served is reused, so `on(p, 401, ..)` then `on(p, 200, ..)` gives
+    /// 401 once and 200 forever after. A path with no `on` call gets a built-in default:
+    /// login and version succeed, anything else is 404 `{"message":"no mock route"}`. Calling
+    /// `on` for `/api/auth/login` or `/api/version` therefore overrides those defaults.
     pub fn on(&self, path: &str, status: u16, body: Value) {
         let status = StatusCode::from_u16(status).expect("valid status");
         self.routes
@@ -84,7 +93,13 @@ impl MockDocmost {
             .unwrap()
             .entry(path.to_string())
             .or_default()
+            .queue
             .push_back((status, body));
+    }
+
+    /// Every request received, oldest first.
+    pub fn requests(&self) -> Vec<CapturedRequest> {
+        self.requests.lock().unwrap().clone()
     }
 
     /// Every request received for `path`, oldest first.
@@ -98,11 +113,25 @@ impl MockDocmost {
             .collect()
     }
 
-    fn next_response(&self, path: &str) -> (StatusCode, Value) {
+    fn next_response(&self, path: &str) -> Canned {
         let mut routes = self.routes.lock().unwrap();
-        match routes.get_mut(path) {
-            Some(queue) if queue.len() > 1 => queue.pop_front().unwrap(),
-            Some(queue) if queue.len() == 1 => queue[0].clone(),
+        if let Some(route) = routes.get_mut(path) {
+            if let Some(next) = route.queue.pop_front() {
+                route.last = Some(next);
+            }
+            if let Some(served) = &route.last {
+                return served.clone();
+            }
+        }
+        match path {
+            "/api/auth/login" => (
+                StatusCode::OK,
+                json!({ "data": { "userId": "user-1" }, "success": true }),
+            ),
+            "/api/version" => (
+                StatusCode::OK,
+                json!({ "data": { "currentVersion": "0.98.1" }, "success": true }),
+            ),
             _ => (StatusCode::NOT_FOUND, json!({ "message": "no mock route" })),
         }
     }
@@ -185,16 +214,6 @@ pub async fn spawn_harness() -> Harness {
     }
 
     let mock = MockDocmost::default();
-    mock.on(
-        "/api/auth/login",
-        200,
-        json!({ "data": { "userId": "user-1" }, "success": true }),
-    );
-    mock.on(
-        "/api/version",
-        200,
-        json!({ "data": { "currentVersion": "0.98.1" }, "success": true }),
-    );
 
     let app = Router::new().fallback(fallback).with_state(mock.clone());
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
