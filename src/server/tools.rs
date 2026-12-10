@@ -31,7 +31,8 @@ impl DocmostMcpServer {
             client,
             tool_router: Self::tool_router()
                 + Self::page_write_tool_router()
-                + Self::write_tool_router(),
+                + Self::write_tool_router()
+                + Self::html_page_tool_router(),
         }
     }
 
