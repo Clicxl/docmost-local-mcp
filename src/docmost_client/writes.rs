@@ -6,8 +6,31 @@ use crate::{
     auth::manager::safe_read_response_text,
     debug::debug_log,
     position::generate_jittered_key_between,
-    types::{DocmostComment, DocmostPage, DocmostPageListItem, DocmostSpace, HtmlPageContent},
+    types::{
+        DocmostComment, DocmostPage, DocmostPageListItem, DocmostSpace, HtmlPageContent,
+        HtmlPageVersion,
+    },
 };
+
+/// Parse an HTML page write's response, turning a lock-caused 403 into a [`PageLockedError`].
+async fn parse_html_write_response(
+    response: reqwest::Response,
+    page_id: &str,
+) -> Result<HtmlPageContent> {
+    if response.status() == reqwest::StatusCode::FORBIDDEN {
+        let details = safe_read_response_text(response).await;
+        if details.to_lowercase().contains("locked") {
+            return Err(PageLockedError {
+                page_id: page_id.to_string(),
+            }
+            .into());
+        }
+        return Err(anyhow!(
+            "Docmost API request failed (403 Forbidden). {details}"
+        ));
+    }
+    super::parse_response(response).await
+}
 
 /// A multipart form of text `fields` followed by the HTML document as the `file` part.
 /// Docmost reads `file.fields` via @fastify/multipart, which only holds fields parsed before
@@ -131,19 +154,34 @@ impl super::DocmostClient {
                 html_form(&[("pageId", page_id.to_string())], html)
             })
             .await?;
-        if response.status() == reqwest::StatusCode::FORBIDDEN {
-            let details = safe_read_response_text(response).await;
-            if details.to_lowercase().contains("locked") {
-                return Err(PageLockedError {
-                    page_id: page_id.to_string(),
-                }
-                .into());
-            }
-            return Err(anyhow!(
-                "Docmost API request failed (403 Forbidden). {details}"
-            ));
-        }
-        super::parse_response(response).await
+        parse_html_write_response(response, page_id).await
+    }
+
+    /// List an HTML page's earlier versions, newest first (`POST /api/html-pages/versions`).
+    pub async fn list_html_page_versions(&self, page_id: &str) -> Result<Vec<HtmlPageVersion>> {
+        self.request(
+            "/api/html-pages/versions",
+            serde_json::json!({ "pageId": page_id }),
+            true,
+        )
+        .await
+    }
+
+    /// Restore an earlier version (`POST /api/html-pages/restore`). A lock refusal surfaces as
+    /// a [`PageLockedError`], like [`Self::replace_html_page`].
+    pub async fn restore_html_page_version(
+        &self,
+        page_id: &str,
+        version_id: &str,
+    ) -> Result<HtmlPageContent> {
+        let response = self
+            .send_json(
+                "/api/html-pages/restore",
+                serde_json::json!({ "pageId": page_id, "versionId": version_id }),
+                true,
+            )
+            .await?;
+        parse_html_write_response(response, page_id).await
     }
 
     /// POST a multipart form with bearer auth and a single 401-retry. A multipart `Form`

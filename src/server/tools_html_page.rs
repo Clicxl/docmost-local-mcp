@@ -1,4 +1,4 @@
-//! HTML page tools: `create_html_page`, `replace_html_page`, `edit_html_page` and `get_html_page`.
+//! HTML page tools: `create_html_page`, `replace_html_page`, `edit_html_page`, `get_html_page` and the version tools.
 //!
 //! In their own `#[tool_router]` impl (a named `html_page_tool_router`, merged into the
 //! server's router in `with_client`) to keep each tools file within the size limit.
@@ -21,11 +21,14 @@ use crate::{
     html_placeholders::{fold, unfold},
     server::{
         DocmostMcpServer, internal_error,
-        render::{format_created_html_page, format_html_page, format_replaced_html_page},
+        render::{
+            format_created_html_page, format_html_page, format_html_page_versions,
+            format_replaced_html_page,
+        },
     },
     types::{
         CreateHtmlPageInput, EditHtmlPageInput, GetHtmlPageImagesInput, GetHtmlPageInput,
-        ReplaceHtmlPageInput,
+        ListHtmlPageVersionsInput, ReplaceHtmlPageInput, RestoreHtmlPageVersionInput,
     },
 };
 
@@ -110,6 +113,10 @@ async fn embed_images(html: &str, base_dir: Option<&str>) -> Result<EmbeddedHtml
         .map_err(|e| invalid(format!("{e:#}")))
 }
 
+fn locked_message(page_id: &str) -> String {
+    format!("Page {page_id} is locked. Only its author or a workspace admin can change it.")
+}
+
 /// Send `embedded` to `html-pages/replace` and format the result; a lock refusal is a tool error.
 async fn upload_replacement(
     client: &DocmostClient,
@@ -121,8 +128,8 @@ async fn upload_replacement(
             format_replaced_html_page(page_id, &content, &embedded.images),
         )])),
         Err(error) if error.is::<PageLockedError>() => {
-            Ok(CallToolResult::error(vec![Content::text(format!(
-                "Page {page_id} is locked. Only its author or a workspace admin can change it."
+            Ok(CallToolResult::error(vec![Content::text(locked_message(
+                page_id,
             ))]))
         }
         Err(error) => Err(internal_error(error)),
@@ -335,6 +342,61 @@ impl DocmostMcpServer {
             .await
             .map_err(internal_error)?;
         Ok(format_html_page(&input.page_id, &content))
+    }
+
+    #[tool(
+        name = "list_html_page_versions",
+        description = "List an HTML page's earlier versions, newest first, each with its \
+                       version ID, time and the name of who made it. Use a version ID with \
+                       `restore_html_page_version` to undo a bad change.",
+        annotations(title = "List Docmost HTML Page Versions", read_only_hint = true)
+    )]
+    async fn list_html_page_versions(
+        &self,
+        Parameters(input): Parameters<ListHtmlPageVersionsInput>,
+    ) -> Result<String, ErrorData> {
+        let versions = self
+            .client
+            .list_html_page_versions(&input.page_id)
+            .await
+            .map_err(internal_error)?;
+        Ok(format_html_page_versions(&input.page_id, &versions))
+    }
+
+    #[tool(
+        name = "restore_html_page_version",
+        description = "Restore an HTML page to one of its earlier versions (IDs from \
+                       `list_html_page_versions`). The current document is kept as a version \
+                       first, so a restore can be undone. A locked page can only be changed \
+                       by its author or a workspace admin.",
+        annotations(
+            title = "Restore Docmost HTML Page Version",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = true
+        )
+    )]
+    async fn restore_html_page_version(
+        &self,
+        Parameters(input): Parameters<RestoreHtmlPageVersionInput>,
+    ) -> Result<CallToolResult, ErrorData> {
+        match self
+            .client
+            .restore_html_page_version(&input.page_id, &input.version_id)
+            .await
+        {
+            Ok(_) => Ok(CallToolResult::success(vec![Content::text(format!(
+                "Restored HTML page `{}` to version `{}`.",
+                input.page_id, input.version_id
+            ))])),
+            Err(error) if error.is::<PageLockedError>() => {
+                Ok(CallToolResult::error(vec![Content::text(locked_message(
+                    &input.page_id,
+                ))]))
+            }
+            Err(error) => Err(internal_error(error)),
+        }
     }
 
     #[tool(

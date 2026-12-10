@@ -137,6 +137,15 @@ pub struct HtmlPageContent {
     pub can_manage_lock: bool,
 }
 
+/// One row of `POST /api/html-pages/versions`.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct HtmlPageVersion {
+    pub id: String,
+    pub created_at: String,
+    pub created_by_name: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct DocmostPageSpace {
