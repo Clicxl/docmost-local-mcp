@@ -61,26 +61,61 @@ pub struct EmbeddedHtml {
 
 /// Replace every local `<img src>` in `html` with an embedded `data:` URI and set
 /// `data-src-name` to the file name. Relative paths resolve against `base_dir`.
-/// Any unreadable or undecodable file fails the whole call, naming the path as written.
+/// Any unreadable or undecodable file fails the whole call, naming the path as written, and so
+/// does a local image whose alt text is too weak (all such images are listed in one error).
 pub fn embed_local_images(html: &str, base_dir: &Path) -> Result<EmbeddedHtml> {
     let mut out = String::with_capacity(html.len());
     let mut images = Vec::new();
+    let mut weak_alts = Vec::new();
     let mut last = 0;
     for tag in IMG_RE.find_iter(html) {
         out.push_str(&html[last..tag.start()]);
         last = tag.end();
-        out.push_str(&embed_tag(tag.as_str(), base_dir, &mut images)?);
+        out.push_str(&embed_tag(
+            tag.as_str(),
+            base_dir,
+            &mut images,
+            &mut weak_alts,
+        )?);
     }
     out.push_str(&html[last..]);
+    if !weak_alts.is_empty() {
+        bail!(
+            "every embedded image needs alt text that describes what's on screen and the key \
+             value or action, in at least {MIN_ALT_WORDS} words, and is not the file name. \
+             Fix the alt text of:\n{}",
+            weak_alts.join("\n")
+        );
+    }
     Ok(EmbeddedHtml { html: out, images })
 }
 
-fn embed_tag(tag: &str, base_dir: &Path, images: &mut Vec<ImageReport>) -> Result<String> {
+/// Alt text with fewer words than this is too weak to stand in for the image.
+const MIN_ALT_WORDS: usize = 5;
+
+/// Missing, too short, or just the file name (with or without its extension).
+fn alt_is_weak(alt: Option<&str>, name: &str) -> bool {
+    let alt = alt.unwrap_or("").trim();
+    let stem = Path::new(name)
+        .file_stem()
+        .map_or("", |s| s.to_str().unwrap_or(""));
+    alt.split_whitespace().count() < MIN_ALT_WORDS
+        || alt.eq_ignore_ascii_case(name)
+        || alt.eq_ignore_ascii_case(stem)
+}
+
+fn embed_tag(
+    tag: &str,
+    base_dir: &Path,
+    images: &mut Vec<ImageReport>,
+    weak_alts: &mut Vec<String>,
+) -> Result<String> {
     // Attributes sit between `<img` and the closing `>` (and an optional self-closing `/`).
     const NAME_LEN: usize = "<img".len();
     let body = &tag[NAME_LEN..tag.len() - 1];
     let body = body.strip_suffix('/').unwrap_or(body);
     let mut src = None;
+    let mut alt = None;
     let mut stale_name = None;
     for caps in ATTR_RE.captures_iter(body) {
         let attr = caps.get(0).expect("whole match");
@@ -88,6 +123,8 @@ fn embed_tag(tag: &str, base_dir: &Path, images: &mut Vec<ImageReport>) -> Resul
         let key = &caps[1];
         if key.eq_ignore_ascii_case("src") && src.is_none() {
             src = Some((attr, value.map_or("", |m| m.as_str())));
+        } else if key.eq_ignore_ascii_case("alt") && alt.is_none() {
+            alt = Some(value.map_or("", |m| m.as_str()));
         } else if key.eq_ignore_ascii_case("data-src-name") && stale_name.is_none() {
             stale_name = Some(attr);
         }
@@ -103,6 +140,12 @@ fn embed_tag(tag: &str, base_dir: &Path, images: &mut Vec<ImageReport>) -> Resul
     let name = path
         .file_name()
         .map_or_else(|| src.to_string(), |n| n.to_string_lossy().into_owned());
+    if alt_is_weak(alt, &name) {
+        weak_alts.push(match alt.map(str::trim).filter(|a| !a.is_empty()) {
+            Some(a) => format!("- `{src}` (alt: \"{a}\")"),
+            None => format!("- `{src}` (no alt text)"),
+        });
+    }
     let bytes = std::fs::read(&path)
         .with_context(|| format!("cannot read image `{src}` (looked at {})", path.display()))?;
     let (uri, format, width, height) =
@@ -250,8 +293,13 @@ mod tests {
     fn gt_inside_a_quoted_attribute_does_not_end_the_tag() {
         let dir = tempfile::TempDir::new().unwrap();
         png(dir.path(), "a.png");
-        let html = embed_one(r#"<img alt="Settings > Users" src="a.png">"#, dir.path());
-        assert!(html.starts_with(r#"<img alt="Settings > Users" src="data:image/webp;base64,"#));
+        let html = embed_one(
+            r#"<img alt="Settings > Users page with the filter open" src="a.png">"#,
+            dir.path(),
+        );
+        assert!(html.starts_with(
+            r#"<img alt="Settings > Users page with the filter open" src="data:image/webp;base64,"#
+        ));
         assert!(html.ends_with(r#"" data-src-name="a.png">"#), "{html}");
     }
 
@@ -260,20 +308,29 @@ mod tests {
         let dir = tempfile::TempDir::new().unwrap();
         png(dir.path(), "a.png");
         // `src=` inside another attribute's value is not the src.
-        let html = embed_one(r#"<img alt="x src='zz.png'" src="a.png">"#, dir.path());
+        let html = embed_one(
+            r#"<img alt="x src='zz.png' and four more words" src="a.png">"#,
+            dir.path(),
+        );
         assert!(
-            html.starts_with(r#"<img alt="x src='zz.png'" src="data:"#),
+            html.starts_with(r#"<img alt="x src='zz.png' and four more words" src="data:"#),
             "{html}"
         );
         // Unquoted, uppercase, self-closing, and a stale data-src-name before the src.
-        let html = embed_one(r#"<IMG data-src-name=old SRC=a.png />"#, dir.path());
+        let html = embed_one(
+            r#"<IMG data-src-name=old ALT="five words of alt text" SRC=a.png />"#,
+            dir.path(),
+        );
         assert!(
-            html.starts_with(r#"<IMG src="data:image/webp;base64,"#)
+            html.starts_with(r#"<IMG ALT="five words of alt text" src="data:image/webp;base64,"#)
                 && html.ends_with(r#"" data-src-name="a.png" />"#)
                 && !html.contains("old"),
             "{html}"
         );
-        let html = embed_one(r#"<img src=a.png/>"#, dir.path());
+        let html = embed_one(
+            r#"<img alt="five words of alt text" src=a.png/>"#,
+            dir.path(),
+        );
         assert!(html.ends_with(r#"data-src-name="a.png"/>"#), "{html}");
     }
 
@@ -281,12 +338,55 @@ mod tests {
     fn src_is_trimmed_and_a_missing_file_says_where_it_looked() {
         let dir = tempfile::TempDir::new().unwrap();
         png(dir.path(), "a.png");
-        embed_one(r#"<img src="  a.png ">"#, dir.path());
-        let err = embed_local_images(r#"<img src="gone.png">"#, dir.path()).unwrap_err();
+        embed_one(
+            r#"<img alt="five words of alt text" src="  a.png ">"#,
+            dir.path(),
+        );
+        let err = embed_local_images(
+            r#"<img alt="five words of alt text" src="gone.png">"#,
+            dir.path(),
+        )
+        .unwrap_err();
         let msg = format!("{err:#}");
         assert!(
             msg.contains("gone.png") && msg.contains("looked at"),
             "{msg}"
+        );
+    }
+
+    #[test]
+    fn weak_alt_text_is_rejected_for_local_images_only_and_all_are_listed() {
+        let dir = tempfile::TempDir::new().unwrap();
+        png(dir.path(), "step3.png");
+        let weak = [
+            r#"<img src="step3.png">"#,
+            r#"<img alt="" src="step3.png">"#,
+            r#"<img alt="only four words here" src="step3.png">"#,
+            r#"<img alt="Step3.PNG" src="step3.png">"#,
+            r#"<img alt=" STEP3 " src="step3.png">"#,
+        ];
+        for html in weak {
+            let msg = format!("{:#}", embed_local_images(html, dir.path()).unwrap_err());
+            assert!(
+                msg.contains("step3.png") && msg.contains("at least 5 words"),
+                "{html}: {msg}"
+            );
+        }
+        let both = format!("{}{}", weak[0], weak[2]);
+        let msg = format!("{:#}", embed_local_images(&both, dir.path()).unwrap_err());
+        assert!(
+            msg.contains("no alt text") && msg.contains("only four words"),
+            "{msg}"
+        );
+        // Remote and data: images are not checked.
+        embed_local_images(
+            r#"<img src="https://x/a.png"><img src="data:image/png;base64,AA==">"#,
+            dir.path(),
+        )
+        .unwrap();
+        embed_one(
+            r#"<img alt="Users table with the Admin role selected" src="step3.png">"#,
+            dir.path(),
         );
     }
 }

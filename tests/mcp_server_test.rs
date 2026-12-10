@@ -111,6 +111,37 @@ async fn server_all_tools_expose_object_input_schemas() -> Result<()> {
 }
 
 #[tokio::test]
+async fn html_page_tools_state_the_alt_text_rule() -> Result<()> {
+    let (server_transport, client_transport) = tokio::io::duplex(16 * 1024);
+
+    let server_handle = tokio::spawn(async move {
+        let server = DocmostMcpServer::new(StartupConfig::default())?;
+        server.serve(server_transport).await?.waiting().await?;
+        anyhow::Ok(())
+    });
+
+    let client = DummyClientHandler.serve(client_transport).await?;
+    let tools = client.list_tools(None).await?;
+    for name in ["create_html_page", "replace_html_page"] {
+        let description = tools
+            .tools
+            .iter()
+            .find(|tool| tool.name == name)
+            .and_then(|tool| tool.description.as_deref())
+            .unwrap_or_else(|| panic!("{name} should have a description"));
+        assert!(
+            description.contains("alt text that describes what's on screen and the key value or action, in at least 5 words and not just the file name"),
+            "{name}: {description}"
+        );
+        assert!(description.contains("5 MiB"), "{name}: {description}");
+    }
+
+    client.cancel().await?;
+    server_handle.await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn server_get_page_requires_slug_id_schema() -> Result<()> {
     let (server_transport, client_transport) = tokio::io::duplex(16 * 1024);
 
