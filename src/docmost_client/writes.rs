@@ -113,6 +113,16 @@ impl super::DocmostClient {
         super::parse_response(response).await
     }
 
+    /// Read an HTML page (`POST /api/html-pages/info`): the stored document plus its lock state.
+    pub async fn get_html_page(&self, page_id: &str) -> Result<HtmlPageContent> {
+        self.request(
+            "/api/html-pages/info",
+            serde_json::json!({ "pageId": page_id }),
+            true,
+        )
+        .await
+    }
+
     /// Replace an HTML page's whole document (`POST /api/html-pages/replace`). A 403 caused
     /// by the page lock surfaces as a [`PageLockedError`] the caller can downcast to.
     pub async fn replace_html_page(&self, page_id: &str, html: &str) -> Result<HtmlPageContent> {

@@ -218,6 +218,12 @@ pub struct CreateHtmlPageInput {
 }
 
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
+pub struct GetHtmlPageInput {
+    #[schemars(description = "The ID of the HTML page to read.")]
+    pub page_id: String,
+}
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
 pub struct ReplaceHtmlPageInput {
     #[schemars(description = "The ID of the existing HTML page to rewrite.")]
     pub page_id: String,

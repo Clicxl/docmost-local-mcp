@@ -18,9 +18,9 @@ use crate::{
     html_images::{EmbeddedHtml, ImageReport, embed_local_images},
     server::{
         DocmostMcpServer, internal_error,
-        render::{format_created_html_page, format_replaced_html_page},
+        render::{format_created_html_page, format_html_page, format_replaced_html_page},
     },
-    types::{CreateHtmlPageInput, ReplaceHtmlPageInput},
+    types::{CreateHtmlPageInput, GetHtmlPageInput, ReplaceHtmlPageInput},
 };
 
 static TITLE_RE: Lazy<Regex> =
@@ -189,6 +189,29 @@ impl DocmostMcpServer {
             }
             Err(error) => Err(internal_error(error)),
         }
+    }
+
+    #[tool(
+        name = "get_html_page",
+        description = "Read a Docmost HTML page as a cheap placeholder view: every embedded \
+                       `data:` image source is replaced by a short token such as \
+                       `data:…[img-3, webp, 1600×900, 240KB]` (1-based index, format, size in \
+                       pixels, size in bytes), so the base64 never reaches you. `alt` and \
+                       `data-src-name` stay next to each token; https: images and everything \
+                       else are unchanged. Also says whether the page is locked and whether \
+                       you can change the lock.",
+        annotations(title = "Get Docmost HTML Page", read_only_hint = true)
+    )]
+    async fn get_html_page(
+        &self,
+        Parameters(input): Parameters<GetHtmlPageInput>,
+    ) -> Result<String, ErrorData> {
+        let content = self
+            .client
+            .get_html_page(&input.page_id)
+            .await
+            .map_err(internal_error)?;
+        Ok(format_html_page(&input.page_id, &content))
     }
 }
 

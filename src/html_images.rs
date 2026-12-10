@@ -25,9 +25,9 @@ const MAX_WIDTH: u32 = 1600;
 
 // shortcut: regex, not an HTML parser; `&amp;` or `%20` in a path are not decoded. Upgrade if real
 // documents trip on it. Quoted values may contain `>`.
-static IMG_RE: Lazy<Regex> =
+pub(crate) static IMG_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r#"(?is)<img\b(?:[^>"']|"[^"]*"|'[^']*')*>"#).expect("img regex"));
-static ATTR_RE: Lazy<Regex> = Lazy::new(|| {
+pub(crate) static ATTR_RE: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r#"([^\s"'>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?"#)
         .expect("attribute regex")
 });

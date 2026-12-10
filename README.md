@@ -55,6 +55,7 @@ If you run your own Docmost and want it available inside Cursor, Claude Desktop,
 - `create_comment`: add a page-level comment to a page from Markdown
 - `update_comment`: replace an existing comment's body with new Markdown
 - `create_html_page`: create an HTML page (a self-contained HTML document with its own CSS) in a space, optionally under a parent; the title is set from `title`. Scripts, iframes, forms and event handlers are stripped by the server; local `<img src>` paths are embedded for you (resolved against optional `base_dir`, default the server's working directory): PNG/JPEG/BMP become lossless WebP at most 1600px wide, SVG/GIF are kept, `https:`/`data:` sources are untouched; every local image needs alt text of at least 5 words that says what's on screen and the key value or action (not the file name), or the page is refused; pages over 5 MiB are refused with the largest images listed
+- `get_html_page`: read an HTML page cheaply. Each embedded `data:` image `src` is replaced by a placeholder like `data:…[img-3, webp, 1600×900, 240KB]` (1-based index, format, pixel size, data-URI size; `0×0` for SVG), so the base64 never reaches the reader; `alt`, `data-src-name`, `https:` images and all other markup are unchanged. The result also says whether the page is locked and whether you can change the lock
 - `replace_html_page`: replace an HTML page's whole document (same image embedding, alt-text rule and 5 MiB cap as `create_html_page`); a locked page can only be changed by its author or a workspace admin
 
 ## Roadmap
