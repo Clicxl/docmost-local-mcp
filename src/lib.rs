@@ -1,6 +1,7 @@
 pub mod auth;
 pub mod debug;
 pub mod docmost_client;
+pub mod html_images;
 pub mod position;
 pub mod prosemirror;
 pub mod server;

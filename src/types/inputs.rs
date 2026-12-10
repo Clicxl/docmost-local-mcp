@@ -204,12 +204,17 @@ pub struct CreateHtmlPageInput {
     )]
     pub title: String,
     #[schemars(
-        description = "The full HTML document, with its own CSS in <style>. Scripts, iframes, forms and event handlers are stripped; image src must be https: or data:. Max 5 MB."
+        description = "The full HTML document, with its own CSS in <style>. Scripts, iframes, forms and event handlers are stripped; local image paths in <img src> are embedded for you (PNG/JPEG/BMP become lossless WebP up to 1600px wide; SVG and GIF are kept), https: and data: sources are left as they are. Max 5 MB."
     )]
     pub html: String,
     #[serde(default)]
     #[schemars(description = "Optional parent page ID to nest this page under.")]
     pub parent_page_id: Option<String>,
+    #[serde(default)]
+    #[schemars(
+        description = "Directory that relative <img src> paths resolve against. Defaults to the server's working directory."
+    )]
+    pub base_dir: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
@@ -217,7 +222,12 @@ pub struct ReplaceHtmlPageInput {
     #[schemars(description = "The ID of the existing HTML page to rewrite.")]
     pub page_id: String,
     #[schemars(
-        description = "The full replacement HTML document, with its own CSS in <style>. Scripts, iframes, forms and event handlers are stripped; image src must be https: or data:. Max 5 MB."
+        description = "The full replacement HTML document, with its own CSS in <style>. Scripts, iframes, forms and event handlers are stripped; local image paths in <img src> are embedded for you (PNG/JPEG/BMP become lossless WebP up to 1600px wide; SVG and GIF are kept), https: and data: sources are left as they are. Max 5 MB."
     )]
     pub html: String,
+    #[serde(default)]
+    #[schemars(
+        description = "Directory that relative <img src> paths resolve against. Defaults to the server's working directory."
+    )]
+    pub base_dir: Option<String>,
 }

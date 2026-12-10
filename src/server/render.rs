@@ -1,9 +1,12 @@
 use once_cell::sync::Lazy;
 use regex::Regex;
 
-use crate::types::{
-    DocmostComment, DocmostCurrentUserResponse, DocmostPage, DocmostPageListItem,
-    DocmostSearchResult, DocmostUser, HtmlPageContent,
+use crate::{
+    html_images::ImageReport,
+    types::{
+        DocmostComment, DocmostCurrentUserResponse, DocmostPage, DocmostPageListItem,
+        DocmostSearchResult, DocmostUser, HtmlPageContent,
+    },
 };
 
 static HIGHLIGHT_TAGS_RE: Lazy<Regex> =
@@ -229,7 +232,18 @@ fn format_size(bytes: usize) -> String {
     format!("{bytes} bytes ({:.1} KB)", bytes as f64 / 1024.0)
 }
 
-pub fn format_created_html_page(page: &DocmostPage, requested_title: &str, bytes: usize) -> String {
+/// "Embedded images: 2, 1234 bytes (1.2 KB)".
+fn format_embedded_images(images: &[ImageReport]) -> String {
+    let total: usize = images.iter().map(|i| i.bytes).sum();
+    format!("Embedded images: {}, {}", images.len(), format_size(total))
+}
+
+pub fn format_created_html_page(
+    page: &DocmostPage,
+    requested_title: &str,
+    bytes: usize,
+    images: &[ImageReport],
+) -> String {
     let title = page.title.as_deref().unwrap_or(requested_title);
     [
         format!("Created Docmost HTML page \"{title}\"."),
@@ -237,11 +251,16 @@ pub fn format_created_html_page(page: &DocmostPage, requested_title: &str, bytes
         format!("Page ID: {}", format_optional_id(page.id.as_deref())),
         format!("Slug ID: {}", format_optional_id(page.slug_id.as_deref())),
         format!("Uploaded size (before sanitizing): {}", format_size(bytes)),
+        format_embedded_images(images),
     ]
     .join("\n")
 }
 
-pub fn format_replaced_html_page(page_id: &str, content: &HtmlPageContent) -> String {
+pub fn format_replaced_html_page(
+    page_id: &str,
+    content: &HtmlPageContent,
+    images: &[ImageReport],
+) -> String {
     let lock = match content.locked_by_id.as_deref() {
         Some(id) => format!("Locked by user `{id}`"),
         None => "Not locked".to_string(),
@@ -251,6 +270,7 @@ pub fn format_replaced_html_page(page_id: &str, content: &HtmlPageContent) -> St
         String::new(),
         format!("Page ID: `{page_id}`"),
         format!("Stored size: {}", format_size(content.html.len())),
+        format_embedded_images(images),
         format!("Lock: {lock}"),
     ]
     .join("\n")

@@ -3,6 +3,8 @@
 //! In their own `#[tool_router]` impl (a named `html_page_tool_router`, merged into the
 //! server's router in `with_client`) to keep each tools file within the size limit.
 
+use std::path::PathBuf;
+
 use once_cell::sync::Lazy;
 use regex::Regex;
 use rmcp::{
@@ -13,6 +15,7 @@ use rmcp::{
 
 use crate::{
     docmost_client::PageLockedError,
+    html_images::{EmbeddedHtml, embed_local_images},
     server::{
         DocmostMcpServer, internal_error,
         render::{format_created_html_page, format_replaced_html_page},
@@ -47,6 +50,23 @@ pub fn set_html_title(html: &str, title: &str) -> String {
     format!("{tag}{html}")
 }
 
+/// Embed local images off the async runtime (lossless WebP encoding takes 60-190 ms per image).
+/// Fails with invalid-params, naming the file, before anything is sent to Docmost.
+async fn embed_images(html: &str, base_dir: Option<&str>) -> Result<EmbeddedHtml, ErrorData> {
+    let invalid = |message: String| ErrorData::invalid_params(message, None);
+    let base_dir = match base_dir {
+        Some(dir) => PathBuf::from(dir),
+        None => {
+            std::env::current_dir().map_err(|e| invalid(format!("no working directory: {e}")))?
+        }
+    };
+    let html = html.to_string();
+    tokio::task::spawn_blocking(move || embed_local_images(&html, &base_dir))
+        .await
+        .map_err(|e| internal_error(anyhow::anyhow!("image embedding failed: {e}")))?
+        .map_err(|e| invalid(format!("{e:#}")))
+}
+
 #[tool_router(router = html_page_tool_router, vis = "pub(crate)")]
 impl DocmostMcpServer {
     #[tool(
@@ -54,8 +74,11 @@ impl DocmostMcpServer {
         description = "Create a Docmost HTML page: a self-contained HTML document with its own \
                        CSS, so layout and styling are kept. The page title is set from `title` \
                        (written into the document's <title>). The server's sanitizer strips \
-                       scripts, iframes, forms and event handlers; image src must be https: or \
-                       data:. Documents over 5 MB are refused.",
+                       scripts, iframes, forms and event handlers. Local image paths in \
+                       <img src> are embedded for you, resolved against `base_dir` (default: \
+                       the server's working directory): PNG/JPEG/BMP become lossless WebP at most 1600px wide, \
+                       SVG and GIF are kept as they are, https: and data: sources are left \
+                       untouched. Documents over 5 MB are refused.",
         annotations(
             title = "Create Docmost HTML Page",
             read_only_hint = false,
@@ -74,13 +97,19 @@ impl DocmostMcpServer {
                 None,
             ));
         }
-        let html = set_html_title(&input.html, &input.title);
+        let embedded = embed_images(&input.html, input.base_dir.as_deref()).await?;
+        let html = set_html_title(&embedded.html, &input.title);
         let page = self
             .client
             .create_html_page(&input.space_id, input.parent_page_id.as_deref(), &html)
             .await
             .map_err(internal_error)?;
-        Ok(format_created_html_page(&page, &input.title, html.len()))
+        Ok(format_created_html_page(
+            &page,
+            &input.title,
+            html.len(),
+            &embedded.images,
+        ))
     }
 
     #[tool(
@@ -88,8 +117,11 @@ impl DocmostMcpServer {
         description = "Replace the whole document of an existing Docmost HTML page with new \
                        HTML (its own CSS included). The page title is not changed by this \
                        tool. The server's sanitizer strips scripts, iframes, forms and event \
-                       handlers; image src must be https: or data:. Documents over 5 MB are \
-                       refused. A locked page can only be changed by its author or a workspace \
+                       handlers. Local image paths in <img src> are embedded \
+                       for you, resolved against `base_dir` (default: the server's working \
+                       directory): PNG/JPEG/BMP become lossless WebP at most 1600px wide, \
+                       SVG and GIF are kept as they are, https: and data: sources are left \
+                       untouched. Documents over 5 MB are refused. A locked page can only be changed by its author or a workspace \
                        admin.",
         annotations(
             title = "Replace Docmost HTML Page",
@@ -103,13 +135,14 @@ impl DocmostMcpServer {
         &self,
         Parameters(input): Parameters<ReplaceHtmlPageInput>,
     ) -> Result<CallToolResult, ErrorData> {
+        let embedded = embed_images(&input.html, input.base_dir.as_deref()).await?;
         match self
             .client
-            .replace_html_page(&input.page_id, &input.html)
+            .replace_html_page(&input.page_id, &embedded.html)
             .await
         {
             Ok(content) => Ok(CallToolResult::success(vec![Content::text(
-                format_replaced_html_page(&input.page_id, &content),
+                format_replaced_html_page(&input.page_id, &content, &embedded.images),
             )])),
             Err(error) if error.is::<PageLockedError>() => {
                 Ok(CallToolResult::error(vec![Content::text(format!(
