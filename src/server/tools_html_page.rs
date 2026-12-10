@@ -15,7 +15,7 @@ use rmcp::{
 
 use crate::{
     docmost_client::PageLockedError,
-    html_images::{EmbeddedHtml, embed_local_images},
+    html_images::{EmbeddedHtml, ImageReport, embed_local_images},
     server::{
         DocmostMcpServer, internal_error,
         render::{format_created_html_page, format_replaced_html_page},
@@ -50,6 +50,35 @@ pub fn set_html_title(html: &str, title: &str) -> String {
     format!("{tag}{html}")
 }
 
+/// The Docmost fork's limit on an uploaded HTML page.
+const HTML_PAGE_MAX_BYTES: usize = 5 * 1024 * 1024;
+
+/// Refuse a document over [`HTML_PAGE_MAX_BYTES`], listing the largest embedded images, before
+/// anything is sent to Docmost. `html` must be exactly what would be uploaded.
+fn check_size_cap(html: &str, images: &[ImageReport]) -> Result<(), ErrorData> {
+    if html.len() <= HTML_PAGE_MAX_BYTES {
+        return Ok(());
+    }
+    let mut largest: Vec<&ImageReport> = images.iter().collect();
+    largest.sort_by_key(|i| std::cmp::Reverse(i.bytes));
+    let list: Vec<String> = largest
+        .iter()
+        .take(5)
+        .map(|i| format!("- {} ({} bytes)", i.name, i.bytes))
+        .collect();
+    let mut message = format!(
+        "the page is {} bytes after embedding images, over the {HTML_PAGE_MAX_BYTES} byte (5 MiB) limit.",
+        html.len()
+    );
+    if !list.is_empty() {
+        message.push_str(&format!(
+            " Shrink or drop the largest images:\n{}",
+            list.join("\n")
+        ));
+    }
+    Err(ErrorData::invalid_params(message, None))
+}
+
 /// Embed local images off the async runtime (lossless WebP encoding takes 60-190 ms per image).
 /// Fails with invalid-params, naming the file, before anything is sent to Docmost.
 async fn embed_images(html: &str, base_dir: Option<&str>) -> Result<EmbeddedHtml, ErrorData> {
@@ -78,7 +107,10 @@ impl DocmostMcpServer {
                        <img src> are embedded for you, resolved against `base_dir` (default: \
                        the server's working directory): PNG/JPEG/BMP become lossless WebP at most 1600px wide, \
                        SVG and GIF are kept as they are, https: and data: sources are left \
-                       untouched. Documents over 5 MB are refused.",
+                       untouched. Every local image needs alt text that describes what's on \
+                       screen and the key value or action, in at least 5 words and not just \
+                       the file name; weaker alt text is refused. Documents over 5 MiB are \
+                       refused with a list of the largest images.",
         annotations(
             title = "Create Docmost HTML Page",
             read_only_hint = false,
@@ -99,6 +131,7 @@ impl DocmostMcpServer {
         }
         let embedded = embed_images(&input.html, input.base_dir.as_deref()).await?;
         let html = set_html_title(&embedded.html, &input.title);
+        check_size_cap(&html, &embedded.images)?;
         let page = self
             .client
             .create_html_page(&input.space_id, input.parent_page_id.as_deref(), &html)
@@ -121,8 +154,11 @@ impl DocmostMcpServer {
                        for you, resolved against `base_dir` (default: the server's working \
                        directory): PNG/JPEG/BMP become lossless WebP at most 1600px wide, \
                        SVG and GIF are kept as they are, https: and data: sources are left \
-                       untouched. Documents over 5 MB are refused. A locked page can only be changed by its author or a workspace \
-                       admin.",
+                       untouched. Every local image needs alt text that describes what's on \
+                       screen and the key value or action, in at least 5 words and not just \
+                       the file name; weaker alt text is refused. Documents over 5 MiB are \
+                       refused with a list of the largest images. A locked page can only be \
+                       changed by its author or a workspace admin.",
         annotations(
             title = "Replace Docmost HTML Page",
             read_only_hint = false,
@@ -136,6 +172,7 @@ impl DocmostMcpServer {
         Parameters(input): Parameters<ReplaceHtmlPageInput>,
     ) -> Result<CallToolResult, ErrorData> {
         let embedded = embed_images(&input.html, input.base_dir.as_deref()).await?;
+        check_size_cap(&embedded.html, &embedded.images)?;
         match self
             .client
             .replace_html_page(&input.page_id, &embedded.html)

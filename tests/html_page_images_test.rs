@@ -61,7 +61,7 @@ async fn d1_wide_png_becomes_1600px_webp_with_source_name() {
         .call(
             "create_html_page",
             create_args(
-                r#"<p>x</p><img alt="a &amp; b" src="wide.png" class="c">"#,
+                r#"<p>x</p><img alt="Totals &amp; trends chart for the quarter" src="wide.png" class="c">"#,
                 dir.path(),
             ),
         )
@@ -74,7 +74,8 @@ async fn d1_wide_png_becomes_1600px_webp_with_source_name() {
     assert!(body.contains(r#"data-src-name="wide.png""#), "{body}");
     // Other attributes are untouched.
     assert!(
-        body.contains(r#"<img alt="a &amp; b" src="data:"#) && body.contains(r#"" class="c">"#),
+        body.contains(r#"<img alt="Totals &amp; trends chart for the quarter" src="data:"#)
+            && body.contains(r#"" class="c">"#),
         "{body}"
     );
     assert!(
@@ -94,7 +95,7 @@ async fn d2_narrow_png_keeps_its_width_and_stale_source_name_is_replaced() {
         .call(
             "create_html_page",
             create_args(
-                r#"<img data-src-name="old.png" src='small.png'>"#,
+                r#"<img data-src-name="old.png" alt="Small banner with the product logo" src='small.png'>"#,
                 dir.path(),
             ),
         )
@@ -115,7 +116,7 @@ async fn d3_svg_and_gif_keep_bytes_and_urls_are_untouched() {
     std::fs::write(dir.path().join("icon.svg"), SVG).unwrap();
     std::fs::write(dir.path().join("dot.gif"), GIF).unwrap();
     let harness = harness().await;
-    let html = r#"<img src="icon.svg"><img src="dot.gif"><img src="https://x.test/a.png"><img src="data:image/png;base64,AAAA">"#;
+    let html = r#"<img alt="Vector icon of the settings gear" src="icon.svg"><img alt="Single pixel placeholder for the loading state" src="dot.gif"><img src="https://x.test/a.png"><img src="data:image/png;base64,AAAA">"#;
 
     harness
         .call("create_html_page", create_args(html, dir.path()))
@@ -136,7 +137,10 @@ async fn d4_missing_file_fails_naming_it_and_sends_nothing() {
     let error = harness
         .try_call(
             "create_html_page",
-            create_args(r#"<img src="shots/gone.png">"#, dir.path()),
+            create_args(
+                r#"<img alt="Step one screenshot of the login form" src="shots/gone.png">"#,
+                dir.path(),
+            ),
         )
         .await
         .expect_err("a missing image fails the call");
@@ -160,7 +164,10 @@ async fn d4_undecodable_image_fails_naming_it() {
     let error = harness
         .try_call(
             "create_html_page",
-            create_args(r#"<img src="bad.png">"#, dir.path()),
+            create_args(
+                r#"<img alt="Step one screenshot of the login form" src="bad.png">"#,
+                dir.path(),
+            ),
         )
         .await
         .expect_err("a corrupt image fails the call");
@@ -179,7 +186,7 @@ async fn d5_base_dir_resolves_relative_paths_for_create_and_replace() {
     let dir = TempDir::new().unwrap();
     std::fs::create_dir(dir.path().join("shots")).unwrap();
     write_png(&dir.path().join("shots"), "step1.png", 40, 20);
-    let html = r#"<img src="./shots/step1.png" alt="s">"#;
+    let html = r#"<img src="./shots/step1.png" alt="Step one screenshot of the login form">"#;
 
     let harness = harness().await;
     harness
@@ -218,11 +225,132 @@ async fn d6_alt_containing_gt_before_src_still_embeds() {
     harness
         .call(
             "create_html_page",
-            create_args(r#"<img alt="Settings > Users" src="a.png">"#, dir.path()),
+            create_args(
+                r#"<img alt="Settings > Users page with the filter open" src="a.png">"#,
+                dir.path(),
+            ),
         )
         .await;
 
     let (body, srcs) = uploaded(&harness);
     assert!(srcs[0].starts_with("data:image/webp;base64,"), "{body}");
-    assert!(body.contains(r#"alt="Settings > Users""#), "{body}");
+    assert!(
+        body.contains(r#"alt="Settings > Users page with the filter open""#),
+        "{body}"
+    );
+}
+
+const GOOD_ALT: &str = "Users table with the Admin role selected";
+
+async fn assert_refused_with(harness: &Harness, html: &str, dir: &Path, needles: &[&str]) {
+    let error = harness
+        .try_call("create_html_page", create_args(html, dir))
+        .await
+        .expect_err("the call is refused");
+    let text = error.to_string();
+    for needle in needles {
+        assert!(text.contains(needle), "missing {needle:?} in {text}");
+    }
+    assert!(harness.mock.requests().is_empty());
+}
+
+#[tokio::test]
+async fn e1_weak_alt_text_is_refused_naming_each_image_and_sends_nothing() {
+    let dir = TempDir::new().unwrap();
+    write_png(dir.path(), "step3.png", 10, 10);
+    let harness = harness().await;
+
+    for (alt, shown) in [
+        ("", "no alt text"),
+        (r#" alt="""#, "no alt text"),
+        (r#" alt="Step three of it""#, "Step three of it"),
+        (r#" alt="step3.png""#, "step3.png"),
+        (r#" alt="Step3""#, "Step3"),
+    ] {
+        let html = format!(r#"<img{alt} src="step3.png">"#);
+        assert_refused_with(
+            &harness,
+            &html,
+            dir.path(),
+            &["step3.png", shown, "at least 5 words"],
+        )
+        .await;
+    }
+
+    let both = r#"<img alt="short" src="step3.png"><img src="./step3.png">"#;
+    assert_refused_with(
+        &harness,
+        both,
+        dir.path(),
+        &["(alt: \"short\")", "(no alt text)"],
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn e2_five_descriptive_words_pass_and_remote_images_are_not_checked() {
+    let dir = TempDir::new().unwrap();
+    write_png(dir.path(), "step3.png", 10, 10);
+    let harness = harness().await;
+    let html = format!(
+        r#"<img alt="{GOOD_ALT}" src="step3.png"><img src="https://x.test/a.png"><img src="data:image/png;base64,AAAA">"#
+    );
+
+    harness
+        .call("create_html_page", create_args(&html, dir.path()))
+        .await;
+
+    assert_eq!(harness.mock.requests_to("/api/html-pages/create").len(), 1);
+}
+
+fn write_svg(dir: &Path, name: &str, padding: usize) {
+    let svg = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg"><!--{}--></svg>"#,
+        " ".repeat(padding)
+    );
+    std::fs::write(dir.join(name), svg).unwrap();
+}
+
+#[tokio::test]
+async fn e3_page_over_5_mib_is_refused_listing_largest_images_first() {
+    let dir = TempDir::new().unwrap();
+    // SVGs embed byte-for-byte (then base64), so 4.5 MB of files is over the cap cheaply.
+    write_svg(dir.path(), "small.svg", 1_000_000);
+    write_svg(dir.path(), "huge.svg", 2_000_000);
+    write_svg(dir.path(), "mid.svg", 1_500_000);
+    let harness = harness().await;
+    let html: String = ["small", "huge", "mid"]
+        .iter()
+        .map(|n| format!(r#"<img alt="{GOOD_ALT}" src="{n}.svg">"#))
+        .collect();
+
+    let error = harness
+        .try_call("create_html_page", create_args(&html, dir.path()))
+        .await
+        .expect_err("an oversized page is refused");
+
+    let text = error.to_string();
+    assert!(
+        text.contains("over the 5242880 byte (5 MiB) limit"),
+        "{text}"
+    );
+    let at = |name: &str| {
+        text.find(name)
+            .unwrap_or_else(|| panic!("{name} in {text}"))
+    };
+    assert!(
+        at("huge.svg") < at("mid.svg") && at("mid.svg") < at("small.svg"),
+        "{text}"
+    );
+    assert!(text.contains("huge.svg ("), "{text}");
+    assert!(harness.mock.requests().is_empty());
+
+    harness
+        .try_call(
+            "replace_html_page",
+            json!({ "page_id": "page-7", "html": html, "base_dir": dir.path() }),
+        )
+        .await
+        .expect_err("replace enforces the same cap");
+    assert!(harness.mock.requests().is_empty());
 }
