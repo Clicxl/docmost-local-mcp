@@ -5,6 +5,8 @@
 
 use std::path::PathBuf;
 
+use anyhow::Context;
+use base64::{Engine, engine::general_purpose::STANDARD};
 use once_cell::sync::Lazy;
 use regex::Regex;
 use rmcp::{
@@ -129,8 +131,6 @@ async fn upload_replacement(
 
 /// Decode one folded image and return it as a PNG no wider than `max_width`.
 fn preview_png(data_uri: &str, max_width: u32) -> anyhow::Result<Vec<u8>> {
-    use anyhow::Context;
-    use base64::{Engine, engine::general_purpose::STANDARD};
     let payload = data_uri.split_once(',').context("malformed data URI")?.1;
     let bytes = STANDARD.decode(payload).context("invalid base64")?;
     let mut img = image::load_from_memory(&bytes).context("undecodable image")?;
@@ -344,7 +344,7 @@ impl DocmostMcpServer {
                        `img-N · data-src-name · alt`. `indexes` are the 1-based `img-N` numbers \
                        `get_html_page` shows (default: all images, in page order). Images wider \
                        than `max_width` (default 800) are scaled down; narrower ones are never \
-                       enlarged. SVG images are not previewed.",
+                       enlarged. SVG is the only format not previewed.",
         annotations(title = "Get Docmost HTML Page Images", read_only_hint = true)
     )]
     async fn get_html_page_images(
@@ -407,7 +407,6 @@ impl DocmostMcpServer {
                 .map_err(|e| internal_error(anyhow::anyhow!("image preview failed: {e}")))?;
             match png {
                 Ok(png) => {
-                    use base64::{Engine, engine::general_purpose::STANDARD};
                     content.push(Content::text(label));
                     content.push(Content::image(STANDARD.encode(png), "image/png"));
                 }
