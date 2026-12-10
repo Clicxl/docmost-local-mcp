@@ -7,6 +7,7 @@
 
 use std::io::Cursor;
 
+use anyhow::{Result, bail};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use image::ImageReader;
 
@@ -87,6 +88,64 @@ pub fn fold(html: &str) -> Folded {
     Folded { view, images }
 }
 
+/// Put every intact placeholder token of an edited `view` back to its original `data:` URI.
+/// A token the agent deleted is fine (its `<img>` is gone). A token that was edited, truncated or
+/// duplicated, or a hand-typed `data:` image source, fails as a damaged image placeholder.
+// shortcut: an `<img src="data:...">` that was not folded (a non-image data URI) is also refused;
+// upgrade if pages with those show up.
+pub fn unfold(view: &str, folded: &Folded) -> Result<String> {
+    let mut bare = view.to_string();
+    for image in &folded.images {
+        match view.matches(&image.token).count() {
+            0 => {}
+            1 => bare = bare.replace(&image.token, ""),
+            n => bail!(
+                "damaged image placeholder: img-{} appears {n} times; keep each token once",
+                image.index
+            ),
+        }
+    }
+    if let Some(at) = bare.find("[img-") {
+        let digits: String = bare[at + "[img-".len()..]
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .collect();
+        let which = if digits.is_empty() {
+            String::new()
+        } else {
+            format!(" img-{digits}")
+        };
+        bail!("damaged image placeholder{which}: a token was edited or partly deleted");
+    }
+    if bare.contains("data:…") {
+        bail!("damaged image placeholder: a `data:…` token was edited or partly deleted");
+    }
+    for tag in IMG_RE.find_iter(&bare) {
+        let body = &tag.as_str()["<img".len()..tag.as_str().len() - 1];
+        let src = ATTR_RE
+            .captures_iter(body)
+            .find(|c| c[1].eq_ignore_ascii_case("src"))
+            .and_then(|c| c.get(2).or(c.get(3)).or(c.get(4)));
+        if let Some(src) = src
+            .map(|m| m.as_str())
+            .filter(|s| starts_with_ci(s, "data:"))
+            && !(starts_with_ci(src, "data:image/") && src.to_lowercase().contains(";base64,"))
+        {
+            bail!("damaged image placeholder: an <img> has a malformed `data:` source");
+        }
+    }
+    let mut html = view.to_string();
+    for image in &folded.images {
+        html = html.replace(&image.token, &image.data_uri);
+    }
+    Ok(html)
+}
+
+fn starts_with_ci(s: &str, prefix: &str) -> bool {
+    s.get(..prefix.len())
+        .is_some_and(|p| p.eq_ignore_ascii_case(prefix))
+}
+
 /// Header-only decode; any failure is `0×0` so folding never fails.
 fn dimensions(uri: &str) -> (u32, u32) {
     let size = || -> Option<(u32, u32)> {
@@ -103,7 +162,7 @@ fn dimensions(uri: &str) -> (u32, u32) {
 
 #[cfg(test)]
 mod tests {
-    use super::fold;
+    use super::{fold, unfold};
 
     #[test]
     fn leaves_other_images_and_text_alone() {
@@ -121,5 +180,39 @@ mod tests {
             "<img alt='a' src='data:…[img-1, png, 0×0, 26B]'/>"
         );
         assert_eq!(folded.images[0].data_uri, "data:image/PNG;base64,AAAA");
+    }
+
+    const TWO: &str =
+        r#"<img alt="a" src="data:image/png;base64,AAAA"><img src="data:image/png;base64,BBBB">"#;
+
+    #[test]
+    fn unfold_restores_originals_and_allows_a_deleted_tag() {
+        let folded = fold(TWO);
+        assert_eq!(unfold(&folded.view, &folded).unwrap(), TWO);
+        let second_only = format!("<img src{}", folded.view.split("<img src").nth(1).unwrap());
+        assert_eq!(
+            unfold(&second_only, &folded).unwrap(),
+            r#"<img src="data:image/png;base64,BBBB">"#
+        );
+    }
+
+    #[test]
+    fn unfold_rejects_damaged_placeholders() {
+        let folded = fold(TWO);
+        let token = &folded.images[0].token;
+        let truncated = folded.view.replace(token, &token[..token.len() - 4]);
+        let dims = folded.view.replace(token, &token.replace("0×0", "9×9"));
+        let ascii = folded.view.replace(token, "data:...");
+        let twice = format!("{}{}", folded.view, token);
+        for (view, needle) in [
+            (truncated, "img-1"),
+            (dims, "img-1"),
+            (ascii, "malformed"),
+            (twice, "img-1 appears 2 times"),
+        ] {
+            let error = unfold(&view, &folded).unwrap_err().to_string();
+            assert!(error.contains("damaged image placeholder"), "{error}");
+            assert!(error.contains(needle), "{error}");
+        }
     }
 }

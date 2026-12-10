@@ -237,3 +237,28 @@ pub struct ReplaceHtmlPageInput {
     )]
     pub base_dir: Option<String>,
 }
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+pub struct HtmlEdit {
+    #[schemars(
+        description = "Exact text to find in the view `get_html_page` returns. Must occur exactly once at the point this edit is applied."
+    )]
+    pub old_text: String,
+    #[schemars(description = "Text that replaces `old_text`.")]
+    pub new_text: String,
+}
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+pub struct EditHtmlPageInput {
+    #[schemars(description = "The ID of the existing HTML page to edit.")]
+    pub page_id: String,
+    #[schemars(
+        description = "Find-and-replace edits on the `get_html_page` view, applied in order. Each `old_text` must match exactly once; leave `data:…[img-N, …]` placeholder tokens intact."
+    )]
+    pub edits: Vec<HtmlEdit>,
+    #[serde(default)]
+    #[schemars(
+        description = "Directory that relative <img src> paths resolve against. Defaults to the server's working directory."
+    )]
+    pub base_dir: Option<String>,
+}
