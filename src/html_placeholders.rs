@@ -89,7 +89,7 @@ pub fn fold(html: &str) -> Folded {
 }
 
 /// Put every intact placeholder token of an edited `view` back to its original `data:` URI.
-/// A token the agent deleted is fine (its `<img>` is gone). A token that was edited, truncated or
+/// A token the agent deleted is fine: with its `<img>` gone nothing is left, and if the tag is kept it goes out as `<img src="">`. A token that was edited, truncated or
 /// duplicated, or a hand-typed `data:` image source, fails as a damaged image placeholder.
 // shortcut: an `<img src="data:...">` that was not folded (a non-image data URI) is also refused;
 // upgrade if pages with those show up.

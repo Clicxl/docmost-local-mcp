@@ -189,3 +189,44 @@ async fn d6_removing_a_whole_img_tag_drops_that_image() {
     assert!(body.contains(&f.webp));
     assert_eq!(body.matches("<img").count(), 1);
 }
+
+#[tokio::test]
+async fn an_edit_that_splits_a_token_is_refused_and_sends_nothing() {
+    let f = fixture();
+    let harness = harness(&f.html).await;
+    let first = token(&harness, 1).await;
+    let cut = first.find("[img-1").unwrap() + "[img-1".len();
+    let old = format!(
+        r#"<img alt="Totals chart for the quarter" data-src-name="a.png" src="{}"#,
+        &first[..cut]
+    );
+
+    let error = harness
+        .try_call("edit_html_page", edit(vec![(&old, "")], None))
+        .await
+        .expect_err("split token fails the call")
+        .to_string();
+
+    assert!(error.contains("damaged image placeholder"), "{error}");
+    assert!(
+        error.contains("edit 1") && error.contains("img-1"),
+        "{error}"
+    );
+    assert!(
+        harness
+            .mock
+            .requests_to("/api/html-pages/replace")
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn an_empty_edits_list_is_invalid() {
+    let harness = harness(&fixture().html).await;
+    let error = harness
+        .try_call("edit_html_page", edit(vec![], None))
+        .await
+        .expect_err("empty edits fail")
+        .to_string();
+    assert!(error.contains("edits must not be empty"), "{error}");
+}

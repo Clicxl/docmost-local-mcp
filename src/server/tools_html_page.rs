@@ -230,6 +230,9 @@ impl DocmostMcpServer {
         Parameters(input): Parameters<EditHtmlPageInput>,
     ) -> Result<CallToolResult, ErrorData> {
         let invalid = |message: String| ErrorData::invalid_params(message, None);
+        if input.edits.is_empty() {
+            return Err(invalid("edits must not be empty".into()));
+        }
         let stored = self
             .client
             .get_html_page(&input.page_id)
@@ -262,6 +265,19 @@ impl DocmostMcpServer {
                     "{} matched more than once; add surrounding text so it matches exactly once",
                     label()
                 )));
+            }
+            let end = at + edit.old_text.len();
+            for image in &folded.images {
+                if let Some(s) = view.find(&image.token) {
+                    let e = s + image.token.len();
+                    if at < e && s < end && !(at <= s && e <= end) {
+                        return Err(invalid(format!(
+                            "{} is a damaged image placeholder (img-{}): an edit must cover a whole token or none of it",
+                            label(),
+                            image.index
+                        )));
+                    }
+                }
             }
             view.replace_range(at..at + edit.old_text.len(), &edit.new_text);
         }
