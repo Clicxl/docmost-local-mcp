@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, anyhow};
 use serde_json::Value;
 
-use super::{CursorListResult, PageLockedError, normalize_cursor_list_result};
+use super::{CursorListResult, LockNotAllowedError, PageLockedError, normalize_cursor_list_result};
 use crate::{
     auth::manager::safe_read_response_text,
     debug::debug_log,
@@ -182,6 +182,26 @@ impl super::DocmostClient {
             )
             .await?;
         parse_html_write_response(response, page_id).await
+    }
+
+    /// Lock or unlock an HTML page (`POST /api/html-pages/lock` or `/unlock`). A 403 surfaces
+    /// as a [`LockNotAllowedError`].
+    pub async fn set_html_page_lock(&self, page_id: &str, locked: bool) -> Result<HtmlPageContent> {
+        let endpoint = if locked {
+            "/api/html-pages/lock"
+        } else {
+            "/api/html-pages/unlock"
+        };
+        let response = self
+            .send_json(endpoint, serde_json::json!({ "pageId": page_id }), true)
+            .await?;
+        if response.status() == reqwest::StatusCode::FORBIDDEN {
+            return Err(LockNotAllowedError {
+                page_id: page_id.to_string(),
+            }
+            .into());
+        }
+        super::parse_response(response).await
     }
 
     /// POST a multipart form with bearer auth and a single 401-retry. A multipart `Form`

@@ -244,6 +244,12 @@ pub struct RestoreHtmlPageVersionInput {
 }
 
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
+pub struct HtmlPageLockInput {
+    #[schemars(description = "The ID of the HTML page to lock or unlock.")]
+    pub page_id: String,
+}
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
 pub struct GetHtmlPageImagesInput {
     #[schemars(description = "The ID of the HTML page whose images to preview.")]
     pub page_id: String,

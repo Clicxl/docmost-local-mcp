@@ -59,6 +59,24 @@ impl std::fmt::Display for PageLockedError {
 
 impl std::error::Error for PageLockedError {}
 
+/// The server refused a lock or unlock (HTTP 403): the caller is neither the author nor an admin.
+#[derive(Debug)]
+pub struct LockNotAllowedError {
+    pub page_id: String,
+}
+
+impl std::fmt::Display for LockNotAllowedError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "Not allowed to change the lock on page {}.",
+            self.page_id
+        )
+    }
+}
+
+impl std::error::Error for LockNotAllowedError {}
+
 impl DocmostClient {
     pub fn new(auth_manager: AuthManager) -> Self {
         Self {
