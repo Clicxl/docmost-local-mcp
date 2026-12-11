@@ -137,14 +137,12 @@ pub struct HtmlPageContent {
     pub can_manage_lock: bool,
 }
 
-/// The attachment record `POST /api/files/upload` returns. `url` is absolute when the server
-/// knows its public host.
+/// The attachment record `POST /api/files/upload` returns.
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct DocmostAttachment {
     pub id: String,
     pub file_name: String,
-    pub url: Option<String>,
 }
 
 /// One row of `POST /api/html-pages/versions`.

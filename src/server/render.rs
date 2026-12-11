@@ -277,16 +277,14 @@ pub fn format_replaced_html_page(
     .join("\n")
 }
 
-/// The attachment ID and URL to reference in the page. A relative `/api/files/...` URL is
-/// built the way the Docmost client does when the server sends none.
+/// The attachment ID and URL to reference in the page. Always the relative `/api/files/...`
+/// form: Docmost rewrites attachment links on share pages only when they start with it.
 pub fn format_uploaded_file(page_id: &str, file: &DocmostAttachment) -> String {
-    let url = file.url.clone().unwrap_or_else(|| {
-        format!(
-            "/api/files/{}/{}",
-            file.id,
-            urlencoding::encode(&file.file_name)
-        )
-    });
+    let url = format!(
+        "/api/files/{}/{}",
+        file.id,
+        urlencoding::encode(&file.file_name)
+    );
     format!(
         "Uploaded `{}` to page `{page_id}`.\n- Attachment ID: `{}`\n- URL: {url}",
         file.file_name, file.id

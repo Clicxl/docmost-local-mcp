@@ -3,25 +3,23 @@ mod common;
 use common::{CallToolResultExt, spawn_harness};
 use serde_json::json;
 
-fn record(url: Option<&str>) -> serde_json::Value {
-    let mut body = json!({ "id": "att-1", "fileName": "my report.pdf", "pageId": "page-7" });
-    if let Some(url) = url {
-        body["url"] = json!(url);
-    }
-    body
+fn record() -> serde_json::Value {
+    // The server also sends an absolute `url`; the tool must ignore it.
+    json!({
+        "id": "att-1",
+        "fileName": "my_report.pdf",
+        "pageId": "page-7",
+        "url": "https://docs.test/api/files/att-1/my_report.pdf"
+    })
 }
 
 #[tokio::test]
 async fn upload_sends_page_id_then_file_and_returns_id_and_url() {
     let harness = spawn_harness().await;
     // The controller replies with the bare record, not a `{ data }` envelope.
-    harness.mock.on(
-        "/api/files/upload",
-        200,
-        record(Some("https://docs.test/api/files/att-1/my%20report.pdf")),
-    );
+    harness.mock.on("/api/files/upload", 200, record());
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("my report.pdf");
+    let path = dir.path().join("my_report.pdf");
     std::fs::write(&path, "PDF-BYTES-123").unwrap();
 
     let result = harness
@@ -36,7 +34,7 @@ async fn upload_sends_page_id_then_file_and_returns_id_and_url() {
     assert!(requests[0].content_type.starts_with("multipart/form-data"));
     let body = requests[0].multipart_text();
     assert!(body.contains("name=\"pageId\"\r\n\r\npage-7"));
-    assert!(body.contains("name=\"file\"; filename=\"my report.pdf\""));
+    assert!(body.contains("name=\"file\"; filename=\"my_report.pdf\""));
     assert!(body.contains("PDF-BYTES-123"));
     assert!(
         body.find("name=\"pageId\"") < body.find("name=\"file\""),
@@ -45,32 +43,11 @@ async fn upload_sends_page_id_then_file_and_returns_id_and_url() {
     let text = result.text();
     assert!(text.contains("`att-1`"), "{text}");
     assert!(
-        text.contains("https://docs.test/api/files/att-1/my%20report.pdf"),
+        text.contains("URL: /api/files/att-1/my_report.pdf"),
         "{text}"
     );
+    assert!(!text.contains("docs.test"), "{text}");
     assert_ne!(result.is_error, Some(true));
-}
-
-#[tokio::test]
-async fn upload_builds_the_api_url_when_the_server_sends_none() {
-    let harness = spawn_harness().await;
-    harness.mock.on("/api/files/upload", 200, record(None));
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("a.pdf");
-    std::fs::write(&path, "x").unwrap();
-
-    let result = harness
-        .call(
-            "upload_file",
-            json!({ "page_id": "page-7", "local_path": path.to_str().unwrap() }),
-        )
-        .await;
-
-    assert!(
-        result.text().contains("/api/files/att-1/my%20report.pdf"),
-        "{}",
-        result.text()
-    );
 }
 
 #[tokio::test]
