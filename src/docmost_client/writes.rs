@@ -263,6 +263,16 @@ impl super::DocmostClient {
             .await
     }
 
+    /// Move a page to Docmost's trash. Soft delete only: the payload never carries
+    /// `permanentlyDelete`, so the page stays recoverable from the trash.
+    pub async fn trash_page(&self, page_id: &str) -> Result<()> {
+        self.request_discard(
+            "/api/pages/delete",
+            serde_json::json!({ "pageId": page_id }),
+        )
+        .await
+    }
+
     /// Move a page (and its subtree) to a different space. Docmost's `move-to-space`
     /// endpoint returns no body, so this resolves to `()` on success.
     pub async fn move_page_to_space(&self, page_id: &str, space_id: &str) -> Result<()> {
