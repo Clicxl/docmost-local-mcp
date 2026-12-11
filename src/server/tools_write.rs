@@ -11,9 +11,9 @@ use crate::{
     prosemirror::markdown_to_prosemirror,
     server::{DocmostMcpServer, internal_error, render::format_optional_id},
     types::{
-        CopyPageToSpaceInput, CreateCommentInput, CreateSpaceInput, DocmostComment, DocmostPage,
-        DocmostSpace, DuplicatePageInput, MovePageInput, MovePageToSpaceInput, UpdateCommentInput,
-        UpdateSpaceInput,
+        CopyPageToSpaceInput, CreateCommentInput, CreateSpaceInput, DeletePageInput,
+        DocmostComment, DocmostPage, DocmostSpace, DuplicatePageInput, MovePageInput,
+        MovePageToSpaceInput, UpdateCommentInput, UpdateSpaceInput,
     },
 };
 
@@ -87,6 +87,33 @@ impl DocmostMcpServer {
             .await
             .map_err(internal_error)?;
         Ok(format_moved_page(&page, input.parent_page_id.as_deref()))
+    }
+
+    #[tool(
+        name = "delete_page",
+        description = "Move a Docmost page (with its sub-pages) to the trash. This is always a \
+                       soft delete: the page can be restored from Docmost's trash. There is no \
+                       permanent option.",
+        annotations(
+            title = "Move Docmost Page to Trash",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = true,
+            open_world_hint = true
+        )
+    )]
+    async fn delete_page(
+        &self,
+        Parameters(input): Parameters<DeletePageInput>,
+    ) -> Result<String, ErrorData> {
+        self.client
+            .trash_page(&input.page_id)
+            .await
+            .map_err(internal_error)?;
+        Ok(format!(
+            "Moved Docmost page {} to the trash. It can be restored from Docmost's trash.",
+            format_optional_id(Some(&input.page_id))
+        ))
     }
 
     #[tool(

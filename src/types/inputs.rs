@@ -122,6 +122,12 @@ pub struct MovePageInput {
 }
 
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
+pub struct DeletePageInput {
+    #[schemars(description = "The Docmost page ID or slug ID to move to the trash.")]
+    pub page_id: String,
+}
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
 pub struct MovePageToSpaceInput {
     #[schemars(description = "The Docmost page ID or slug ID to move.")]
     pub page_id: String,

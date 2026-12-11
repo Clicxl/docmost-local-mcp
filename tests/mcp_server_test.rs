@@ -49,6 +49,7 @@ async fn server_lists_expected_tools() -> Result<()> {
         "copy_page_to_space",
         "move_page",
         "move_page_to_space",
+        "delete_page",
         "create_space",
         "update_space",
         "create_comment",
@@ -70,7 +71,7 @@ async fn server_lists_expected_tools() -> Result<()> {
     // Exactly the expected surface: no accidental extra/duplicate registration.
     assert_eq!(
         tool_names.len(),
-        27,
+        28,
         "unexpected tool count: {tool_names:?}"
     );
     let mut unique = tool_names.clone();
@@ -215,6 +216,7 @@ async fn server_required_input_fields_are_present() -> Result<()> {
         ("move_page", "page_id"),
         ("move_page_to_space", "page_id"),
         ("move_page_to_space", "space_id"),
+        ("delete_page", "page_id"),
         ("create_space", "name"),
         ("create_space", "slug"),
         ("update_space", "space_id"),
@@ -250,6 +252,15 @@ async fn server_required_input_fields_are_present() -> Result<()> {
             "{tool_name} should contain property {property_name}"
         );
     }
+
+    // delete_page is soft-delete only: its sole input is page_id (no permanent option).
+    let delete_tool = tools
+        .tools
+        .iter()
+        .find(|tool| tool.name == "delete_page")
+        .expect("delete_page tool should exist");
+    let delete_props = delete_tool.input_schema["properties"].as_object().unwrap();
+    assert_eq!(delete_props.keys().collect::<Vec<_>>(), ["page_id"]);
 
     client.cancel().await?;
     server_handle.await??;
