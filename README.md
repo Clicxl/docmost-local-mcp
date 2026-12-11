@@ -62,6 +62,8 @@ If you run your own Docmost and want it available inside Cursor, Claude Desktop,
 - `edit_html_page`: fix an HTML page with small exact find-and-replace edits instead of resending it. Edit the placeholder view `get_html_page` returns: `edits` is a list of `{old_text, new_text}` (must be non-empty), applied in order, and each `old_text` must match exactly once at that point (0 or 2+ matches fail the call, name the edit, and send nothing). Leave the `data:…[img-N, …]` tokens intact and every untouched image is stored byte for byte; an edited, truncated, duplicated or split token (an edit whose `old_text` only partly covers one) fails as a damaged image placeholder. To swap an image, set its `src` to a local path (same embedding, alt-text rule and 5 MiB cap as `replace_html_page`, resolved against optional `base_dir`); to remove an image, delete its whole `<img>` tag. A locked page can only be changed by its author or a workspace admin
 - `list_html_page_versions`: list an HTML page's earlier versions, newest first, each with its version ID, time and creator name
 - `restore_html_page_version`: undo a bad change by restoring one of those versions (the current document is kept as a version first); a locked page can only be restored by its author or a workspace admin
+- `lock_html_page`: lock a finished HTML page so only its author and workspace admins can change it; confirms the page is locked. Anyone else gets a plain "you can't change the lock" message
+- `unlock_html_page`: unlock an HTML page again; same permission rule as `lock_html_page`
 
 ## Roadmap
 
