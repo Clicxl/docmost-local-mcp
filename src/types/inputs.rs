@@ -250,6 +250,21 @@ pub struct HtmlPageLockInput {
 }
 
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
+pub struct ImportPageInput {
+    #[schemars(description = "The Docmost space ID (UUID) to import the page into.")]
+    pub space_id: String,
+    #[schemars(
+        description = "Path of the local .md, .html, .docx or .pdf file to import. Its file name is kept."
+    )]
+    pub local_path: String,
+    #[serde(default)]
+    #[schemars(
+        description = "Optional parent page ID to move the new page under (same space). Without it the page lands at the space root."
+    )]
+    pub parent_page_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
 pub struct UploadFileInput {
     #[schemars(description = "The ID of the regular page to attach the file to.")]
     pub page_id: String,

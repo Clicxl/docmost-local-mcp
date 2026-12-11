@@ -50,6 +50,9 @@ fn html_form(fields: &[(&str, String)], html: &str) -> Result<reqwest::multipart
     ))
 }
 
+/// Extensions Docmost's import endpoint accepts (checked on the file name, case-insensitively).
+const IMPORT_EXTENSIONS: [&str; 4] = ["md", "html", "docx", "pdf"];
+
 /// Write operations (page create/update + structural moves). Split from the read
 /// methods to keep each file within the size limit; all share `DocmostClient`'s
 /// private request plumbing (accessible from this child module).
@@ -99,21 +102,74 @@ impl super::DocmostClient {
         space_id: &str,
         markdown: &str,
     ) -> Result<DocmostPage> {
+        // Docmost validates the import type by file extension, not MIME, so the name
+        // MUST end in `.md`.
+        self.import_file(space_id, "page.md", markdown.as_bytes().to_vec())
+            .await
+    }
+
+    /// POST one file to `/api/pages/import`; the page lands at the space root.
+    async fn import_file(
+        &self,
+        space_id: &str,
+        file_name: &str,
+        bytes: Vec<u8>,
+    ) -> Result<DocmostPage> {
         let response = self
             .send_multipart("/api/pages/import", || {
                 Ok(reqwest::multipart::Form::new()
                     .text("spaceId", space_id.to_string())
                     .part(
                         "file",
-                        reqwest::multipart::Part::bytes(markdown.as_bytes().to_vec())
-                            // Docmost validates the import type by file extension, not MIME,
-                            // so the name MUST end in `.md`.
-                            .file_name("page.md")
-                            .mime_str("text/markdown")?,
+                        reqwest::multipart::Part::bytes(bytes.clone())
+                            .file_name(file_name.to_string())
+                            .mime_str(if file_name.ends_with(".md") {
+                                "text/markdown"
+                            } else {
+                                "application/octet-stream"
+                            })?,
                     ))
             })
             .await?;
         super::parse_response(response).await
+    }
+
+    /// Import a local `.md`, `.html`, `.docx` or `.pdf` file as a new page, then move it
+    /// under `parent_page_id` when given (the import endpoint has no parent field). The
+    /// extension and the file are checked before any request, so a bad call touches nothing.
+    pub async fn import_page(
+        &self,
+        space_id: &str,
+        local_path: &str,
+        parent_page_id: Option<&str>,
+    ) -> Result<DocmostPage> {
+        let path = std::path::Path::new(local_path);
+        let extension = path
+            .extension()
+            .map(|e| e.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
+        if !IMPORT_EXTENSIONS.contains(&extension.as_str()) {
+            return Err(anyhow!(
+                "Cannot import `{local_path}`: unsupported file type. Allowed extensions: .md, .html, .docx, .pdf"
+            ));
+        }
+        let bytes = tokio::fs::read(path)
+            .await
+            .with_context(|| format!("Cannot read file `{local_path}`"))?;
+        let name = path
+            .file_name()
+            .map_or_else(|| "file".into(), |n| n.to_string_lossy().into_owned());
+        let page = self.import_file(space_id, &name, bytes).await?;
+        let Some(parent) = parent_page_id else {
+            return Ok(page);
+        };
+        let id = page
+            .id
+            .clone()
+            .ok_or_else(|| anyhow!("Docmost imported the page but returned no page ID"))?;
+        self.move_page(&id, Some(parent)).await.map_err(|e| {
+            anyhow!("Imported page `{id}` at the space root, but moving it under `{parent}` failed: {e:#}")
+        })
     }
 
     /// Create an HTML page from a complete document (`POST /api/html-pages/create`). The
