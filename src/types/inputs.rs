@@ -250,6 +250,14 @@ pub struct HtmlPageLockInput {
 }
 
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
+pub struct UploadFileInput {
+    #[schemars(description = "The ID of the regular page to attach the file to.")]
+    pub page_id: String,
+    #[schemars(description = "Path of the local file to upload. Its file name is kept.")]
+    pub local_path: String,
+}
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
 pub struct GetHtmlPageImagesInput {
     #[schemars(description = "The ID of the HTML page whose images to preview.")]
     pub page_id: String,

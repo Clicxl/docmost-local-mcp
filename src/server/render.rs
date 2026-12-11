@@ -5,8 +5,8 @@ use crate::{
     html_images::ImageReport,
     html_placeholders::fold,
     types::{
-        DocmostComment, DocmostCurrentUserResponse, DocmostPage, DocmostPageListItem,
-        DocmostSearchResult, DocmostUser, HtmlPageContent, HtmlPageVersion,
+        DocmostAttachment, DocmostComment, DocmostCurrentUserResponse, DocmostPage,
+        DocmostPageListItem, DocmostSearchResult, DocmostUser, HtmlPageContent, HtmlPageVersion,
     },
 };
 
@@ -275,6 +275,22 @@ pub fn format_replaced_html_page(
         format!("Lock: {lock}"),
     ]
     .join("\n")
+}
+
+/// The attachment ID and URL to reference in the page. A relative `/api/files/...` URL is
+/// built the way the Docmost client does when the server sends none.
+pub fn format_uploaded_file(page_id: &str, file: &DocmostAttachment) -> String {
+    let url = file.url.clone().unwrap_or_else(|| {
+        format!(
+            "/api/files/{}/{}",
+            file.id,
+            urlencoding::encode(&file.file_name)
+        )
+    });
+    format!(
+        "Uploaded `{}` to page `{page_id}`.\n- Attachment ID: `{}`\n- URL: {url}",
+        file.file_name, file.id
+    )
 }
 
 /// Versions as the server returns them (newest first), one line each.
