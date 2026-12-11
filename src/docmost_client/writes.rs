@@ -94,6 +94,24 @@ impl super::DocmostClient {
             .await
     }
 
+    /// Create a page from an HTML body via the import endpoint (`page.html`). The importer
+    /// takes the first heading as the title, so `<h1>{title}</h1>` is prepended. CSS is
+    /// dropped: the body becomes editor blocks.
+    pub async fn create_page_from_html(
+        &self,
+        space_id: &str,
+        title: &str,
+        html: &str,
+    ) -> Result<DocmostPage> {
+        let escaped = title
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;");
+        let document = format!("<h1>{escaped}</h1>\n{html}");
+        self.import_file(space_id, "page.html", document.into_bytes())
+            .await
+    }
+
     /// Upload a Markdown document to Docmost's import endpoint, creating a new page with
     /// fully-persisted body content (`content` + `textContent` + `ydoc`). Sends a
     /// multipart form with a `spaceId` text field and a `file` part (the `.md` bytes).
@@ -341,6 +359,28 @@ impl super::DocmostClient {
         title: Option<&str>,
         content: Option<&Value>,
     ) -> Result<DocmostPage> {
+        self.update_page_as(page_id, title, content, "json").await
+    }
+
+    /// Like `update_page`, with an HTML string body that Docmost converts to editor blocks.
+    pub async fn update_page_html(
+        &self,
+        page_id: &str,
+        title: Option<&str>,
+        html: &str,
+    ) -> Result<DocmostPage> {
+        let content = Value::String(html.to_string());
+        self.update_page_as(page_id, title, Some(&content), "html")
+            .await
+    }
+
+    async fn update_page_as(
+        &self,
+        page_id: &str,
+        title: Option<&str>,
+        content: Option<&Value>,
+        format: &str,
+    ) -> Result<DocmostPage> {
         let mut payload = serde_json::json!({ "pageId": page_id });
         if let Some(title) = title {
             payload["title"] = Value::String(title.to_string());
@@ -350,7 +390,7 @@ impl super::DocmostClient {
             // `format` are all present; `operation` has no server-side default.
             payload["content"] = content.clone();
             payload["operation"] = Value::String("replace".to_string());
-            payload["format"] = Value::String("json".to_string());
+            payload["format"] = Value::String(format.to_string());
         }
 
         self.request::<DocmostPage>("/api/pages/update", payload, true)

@@ -213,6 +213,8 @@ async fn server_required_input_fields_are_present() -> Result<()> {
         ("search_pages", "query"),
         ("create_page", "space_id"),
         ("create_page", "title"),
+        ("create_page", "format"),
+        ("update_page", "format"),
         ("update_page", "page_id"),
         ("duplicate_page", "page_id"),
         ("copy_page_to_space", "page_id"),

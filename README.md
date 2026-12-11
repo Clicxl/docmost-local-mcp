@@ -291,7 +291,8 @@ Inputs:
 
 - `space_id`: required Docmost space ID (UUID) to create the page in
 - `title`: required page title
-- `markdown`: optional page body as Markdown
+- `markdown`: optional page body as Markdown (HTML when `format` is `html`)
+- `format`: optional `markdown` (default) or `html`; HTML becomes editor blocks and CSS is dropped (use `create_html_page` for styled docs)
 - `parent_page_id`: optional parent page ID to nest under (title-only pages only)
 
 When `markdown` is provided, the page body is sent through Docmost's **import** endpoint
@@ -305,7 +306,8 @@ Inputs:
 
 - `page_id`: required Docmost page ID or slug ID
 - `title`: optional new title (omit to leave unchanged)
-- `markdown`: optional new body as Markdown; replaces the existing content (omit to leave unchanged)
+- `markdown`: optional new body as Markdown (HTML when `format` is `html`); replaces the existing content (omit to leave unchanged)
+- `format`: optional `markdown` (default) or `html`; CSS is dropped on regular pages (use `replace_html_page` for styled docs)
 
 Updating a page **title** works on all Docmost versions. Updating an existing page's
 **body** via REST works only on newer Docmost; on older self-hosted servers (e.g. v0.25.x)
