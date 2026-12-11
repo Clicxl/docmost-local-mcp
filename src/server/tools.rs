@@ -33,7 +33,8 @@ impl DocmostMcpServer {
                 + Self::page_write_tool_router()
                 + Self::write_tool_router()
                 + Self::html_page_tool_router()
-                + Self::html_page_lock_tool_router(),
+                + Self::html_page_lock_tool_router()
+                + Self::upload_tool_router(),
         }
     }
 

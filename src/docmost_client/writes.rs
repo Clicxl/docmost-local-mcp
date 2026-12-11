@@ -7,8 +7,8 @@ use crate::{
     debug::debug_log,
     position::generate_jittered_key_between,
     types::{
-        DocmostComment, DocmostPage, DocmostPageListItem, DocmostSpace, HtmlPageContent,
-        HtmlPageVersion,
+        DocmostAttachment, DocmostComment, DocmostPage, DocmostPageListItem, DocmostSpace,
+        HtmlPageContent, HtmlPageVersion,
     },
 };
 
@@ -202,6 +202,41 @@ impl super::DocmostClient {
             .into());
         }
         super::parse_response(response).await
+    }
+
+    /// Attach a local file to a regular page (`POST /api/files/upload`). The file is read
+    /// before any request, so a missing path fails without touching the server.
+    pub async fn upload_file(&self, page_id: &str, local_path: &str) -> Result<DocmostAttachment> {
+        let path = std::path::Path::new(local_path);
+        let bytes = tokio::fs::read(path)
+            .await
+            .with_context(|| format!("Cannot read file `{local_path}`"))?;
+        let name = path
+            .file_name()
+            .map_or_else(|| "file".into(), |n| n.to_string_lossy().into_owned());
+        // `pageId` MUST precede the file: @fastify/multipart only keeps fields parsed before it.
+        let response = self
+            .send_multipart("/api/files/upload", || {
+                Ok(reqwest::multipart::Form::new()
+                    .text("pageId", page_id.to_string())
+                    .part(
+                        "file",
+                        reqwest::multipart::Part::bytes(bytes.clone()).file_name(name.clone()),
+                    ))
+            })
+            .await?;
+        // The controller replies with the bare record (no `{ data }` envelope).
+        if !response.status().is_success() {
+            let status = response.status();
+            let details = safe_read_response_text(response).await;
+            return Err(anyhow!("Docmost API request failed ({status}). {details}"));
+        }
+        let record: Value = response
+            .json()
+            .await
+            .context("Failed to parse Docmost upload response")?;
+        let record = record.get("data").cloned().unwrap_or(record);
+        serde_json::from_value(record).context("Unexpected Docmost upload response")
     }
 
     /// POST a multipart form with bearer auth and a single 401-retry. A multipart `Form`

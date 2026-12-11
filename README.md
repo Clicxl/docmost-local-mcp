@@ -64,6 +64,7 @@ If you run your own Docmost and want it available inside Cursor, Claude Desktop,
 - `restore_html_page_version`: undo a bad change by restoring one of those versions (the current document is kept as a version first); a locked page can only be restored by its author or a workspace admin
 - `lock_html_page`: lock a finished HTML page so only its author and workspace admins can change it; confirms the page is locked. Anyone else gets a plain "you can't change the lock" message
 - `unlock_html_page`: unlock an HTML page again; same permission rule as `lock_html_page`
+- `upload_file`: attach a local file (`local_path`) to a regular page (`page_id`). Returns the attachment ID and a file URL to reference in that page. Regular pages only: HTML pages strip relative `/api/files` sources, so embed their images through the HTML page tools. A missing local file fails naming the path before any request is sent
 
 ## Roadmap
 
