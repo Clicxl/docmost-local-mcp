@@ -64,6 +64,15 @@ pub struct GetCommentsInput {
     pub cursor: Option<String>,
 }
 
+/// How a page body string is written. `markdown` is the default.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum BodyFormat {
+    #[default]
+    Markdown,
+    Html,
+}
+
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 pub struct CreatePageInput {
     #[schemars(description = "The Docmost space ID (UUID) to create the page in.")]
@@ -72,9 +81,14 @@ pub struct CreatePageInput {
     pub title: String,
     #[serde(default)]
     #[schemars(
-        description = "Page body as Markdown; converted to ProseMirror JSON before sending."
+        description = "Page body as Markdown, or as HTML when `format` is `html`; converted to editor blocks."
     )]
     pub markdown: Option<String>,
+    #[serde(default)]
+    #[schemars(
+        description = "Body format: `markdown` (default) or `html`. HTML becomes editor blocks and CSS is dropped; use create_html_page for styled documents."
+    )]
+    pub format: Option<BodyFormat>,
     #[serde(default)]
     #[schemars(
         description = "Optional parent page ID to nest this page under (must be in the same space)."
@@ -91,9 +105,14 @@ pub struct UpdatePageInput {
     pub title: Option<String>,
     #[serde(default)]
     #[schemars(
-        description = "Optional new page body as Markdown; replaces the existing content. Omit to leave content unchanged."
+        description = "Optional new page body as Markdown, or as HTML when `format` is `html`; replaces the existing content. Omit to leave content unchanged."
     )]
     pub markdown: Option<String>,
+    #[serde(default)]
+    #[schemars(
+        description = "Body format: `markdown` (default) or `html`. HTML becomes editor blocks and CSS is dropped; use replace_html_page for styled documents."
+    )]
+    pub format: Option<BodyFormat>,
 }
 
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
