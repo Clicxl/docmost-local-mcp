@@ -173,7 +173,11 @@ async fn create_page_with_body_and_parent_moves_the_page_under_the_parent() {
         let sent = moves[0].json();
         assert_eq!(sent["pageId"], "page-1", "{format}");
         assert_eq!(sent["parentPageId"], "parent-uuid", "{format}");
-        assert!(!result.text().contains("space root"), "{}", result.text());
+        assert!(
+            result.text().contains("Parent page: `parent-uuid`"),
+            "{}",
+            result.text()
+        );
         assert_ne!(result.is_error, Some(true), "{format}");
     }
 }
