@@ -130,3 +130,50 @@ async fn tool_descriptions_say_css_is_dropped_and_point_to_html_page_tools() {
         );
     }
 }
+
+#[tokio::test]
+async fn create_page_with_body_and_parent_moves_the_page_under_the_parent() {
+    for format in ["markdown", "html"] {
+        let harness = spawn_harness().await;
+        harness.mock.on("/api/pages/import", 200, page());
+        // move_page reads the page, resolves the parent, then re-reads the moved page.
+        for info in [
+            json!({ "id": "page-1", "spaceId": "space-1" }),
+            json!({ "id": "parent-uuid", "spaceId": "space-1" }),
+            json!({ "id": "page-1", "spaceId": "space-1", "parentPageId": "parent-uuid" }),
+        ] {
+            harness
+                .mock
+                .on("/api/pages/info", 200, json!({ "data": info }));
+        }
+        harness.mock.on(
+            "/api/pages/sidebar-pages",
+            200,
+            json!({ "data": { "items": [] } }),
+        );
+        harness
+            .mock
+            .on("/api/pages/move", 200, json!({ "data": {} }));
+
+        let result = harness
+            .call(
+                "create_page",
+                json!({
+                    "space_id": "space-1",
+                    "title": "Plan",
+                    "markdown": "<p>Hi</p>",
+                    "format": format,
+                    "parent_page_id": "parent-uuid"
+                }),
+            )
+            .await;
+
+        let moves = harness.mock.requests_to("/api/pages/move");
+        assert_eq!(moves.len(), 1, "{format}");
+        let sent = moves[0].json();
+        assert_eq!(sent["pageId"], "page-1", "{format}");
+        assert_eq!(sent["parentPageId"], "parent-uuid", "{format}");
+        assert!(!result.text().contains("space root"), "{}", result.text());
+        assert_ne!(result.is_error, Some(true), "{format}");
+    }
+}

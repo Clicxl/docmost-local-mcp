@@ -125,6 +125,8 @@ pub struct DocmostPage {
     pub space: Option<DocmostPageSpace>,
     pub creator: Option<DocmostPageCreator>,
     pub content: Option<Value>,
+    /// Set when the page is in the trash; Docmost still serves trashed pages by ID.
+    pub deleted_at: Option<String>,
 }
 
 /// Result of `POST /api/html-pages/replace`: the stored document plus its lock state.

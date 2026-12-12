@@ -273,7 +273,7 @@ pub struct ImportPageInput {
     #[schemars(description = "The Docmost space ID (UUID) to import the page into.")]
     pub space_id: String,
     #[schemars(
-        description = "Path of the local .md, .html, .docx or .pdf file to import. Its file name is kept."
+        description = "Path of the local .md or .html file to import. Its file name is kept."
     )]
     pub local_path: String,
     #[serde(default)]
