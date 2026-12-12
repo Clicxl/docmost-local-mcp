@@ -56,3 +56,37 @@ async fn delete_page_403_surfaces_the_server_message() {
 
     assert!(error.to_string().contains("This page is locked"), "{error}");
 }
+
+#[tokio::test]
+async fn get_page_marks_a_trashed_page() {
+    let harness = spawn_harness().await;
+    harness.mock.on(
+        "/api/pages/info",
+        200,
+        json!({ "data": { "id": "page-1", "slugId": "s1", "title": "Old", "deletedAt": "2026-12-12T10:00:00.000Z" } }),
+    );
+
+    let text = harness
+        .call("get_page", json!({ "slug_id": "s1" }))
+        .await
+        .text();
+
+    assert!(text.contains("In trash: yes, since 2026-12-12"), "{text}");
+}
+
+#[tokio::test]
+async fn get_page_does_not_mark_a_live_page() {
+    let harness = spawn_harness().await;
+    harness.mock.on(
+        "/api/pages/info",
+        200,
+        json!({ "data": { "id": "page-1", "slugId": "s1", "title": "Live" } }),
+    );
+
+    let text = harness
+        .call("get_page", json!({ "slug_id": "s1" }))
+        .await
+        .text();
+
+    assert!(!text.contains("In trash"), "{text}");
+}

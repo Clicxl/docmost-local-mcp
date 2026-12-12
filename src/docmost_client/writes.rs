@@ -51,7 +51,9 @@ fn html_form(fields: &[(&str, String)], html: &str) -> Result<reqwest::multipart
 }
 
 /// Extensions Docmost's import endpoint accepts (checked on the file name, case-insensitively).
-const IMPORT_EXTENSIONS: [&str; 4] = ["md", "html", "docx", "pdf"];
+/// `.docx` and `.pdf` are left out: Docmost converts them only with its enterprise module,
+/// and without it the server answers a bare "Error processing file content".
+const IMPORT_EXTENSIONS: [&str; 2] = ["md", "html"];
 
 /// Write operations (page create/update + structural moves). Split from the read
 /// methods to keep each file within the size limit; all share `DocmostClient`'s
@@ -66,8 +68,8 @@ impl super::DocmostClient {
     /// dropped on older servers such as v0.25.x). Title-only pages use the plain create
     /// endpoint.
     ///
-    /// `parent_page_id` is honored only for title-only pages: the import endpoint always
-    /// creates the page at the space root and exposes no parent parameter on v0.25.x.
+    /// The import endpoint has no parent field, so a page with a body is moved under
+    /// `parent_page_id` after it is created.
     pub async fn create_page(
         &self,
         space_id: &str,
@@ -79,7 +81,8 @@ impl super::DocmostClient {
             // Docmost's importer takes the first level-1 heading as the page title and
             // strips it from the body, so prepend `# {title}` to set the title exactly.
             let document = format!("# {title}\n\n{markdown}");
-            return self.import_markdown_page(space_id, &document).await;
+            let page = self.import_markdown_page(space_id, &document).await?;
+            return self.nest_imported(page, parent_page_id).await;
         }
 
         let mut payload = serde_json::json!({
@@ -96,20 +99,42 @@ impl super::DocmostClient {
 
     /// Create a page from an HTML body via the import endpoint (`page.html`). The importer
     /// takes the first heading as the title, so `<h1>{title}</h1>` is prepended. CSS is
-    /// dropped: the body becomes editor blocks.
+    /// dropped: the body becomes editor blocks. Moved under `parent_page_id` when given.
     pub async fn create_page_from_html(
         &self,
         space_id: &str,
         title: &str,
         html: &str,
+        parent_page_id: Option<&str>,
     ) -> Result<DocmostPage> {
         let escaped = title
             .replace('&', "&amp;")
             .replace('<', "&lt;")
             .replace('>', "&gt;");
         let document = format!("<h1>{escaped}</h1>\n{html}");
-        self.import_file(space_id, "page.html", document.into_bytes())
-            .await
+        let page = self
+            .import_file(space_id, "page.html", document.into_bytes())
+            .await?;
+        self.nest_imported(page, parent_page_id).await
+    }
+
+    /// Move a just-imported page under `parent_page_id` (the import endpoint lands every
+    /// page at the space root). Without a parent the page is returned as it is.
+    async fn nest_imported(
+        &self,
+        page: DocmostPage,
+        parent_page_id: Option<&str>,
+    ) -> Result<DocmostPage> {
+        let Some(parent) = parent_page_id else {
+            return Ok(page);
+        };
+        let id = page
+            .id
+            .clone()
+            .ok_or_else(|| anyhow!("Docmost imported the page but returned no page ID"))?;
+        self.move_page(&id, Some(parent)).await.map_err(|e| {
+            anyhow!("Created page `{id}` at the space root, but moving it under `{parent}` failed: {e:#}")
+        })
     }
 
     /// Upload a Markdown document to Docmost's import endpoint, creating a new page with
@@ -152,7 +177,7 @@ impl super::DocmostClient {
         super::parse_response(response).await
     }
 
-    /// Import a local `.md`, `.html`, `.docx` or `.pdf` file as a new page, then move it
+    /// Import a local `.md` or `.html` file as a new page, then move it
     /// under `parent_page_id` when given (the import endpoint has no parent field). The
     /// extension and the file are checked before any request, so a bad call touches nothing.
     pub async fn import_page(
@@ -166,9 +191,14 @@ impl super::DocmostClient {
             .extension()
             .map(|e| e.to_string_lossy().to_lowercase())
             .unwrap_or_default();
+        if extension == "docx" || extension == "pdf" {
+            return Err(anyhow!(
+                "Cannot import `{local_path}`: Docmost imports .{extension} files only with its enterprise module. Convert the file to .md or .html and import that."
+            ));
+        }
         if !IMPORT_EXTENSIONS.contains(&extension.as_str()) {
             return Err(anyhow!(
-                "Cannot import `{local_path}`: unsupported file type. Allowed extensions: .md, .html, .docx, .pdf"
+                "Cannot import `{local_path}`: unsupported file type. Allowed extensions: .md, .html"
             ));
         }
         let bytes = tokio::fs::read(path)
@@ -178,16 +208,7 @@ impl super::DocmostClient {
             .file_name()
             .map_or_else(|| "file".into(), |n| n.to_string_lossy().into_owned());
         let page = self.import_file(space_id, &name, bytes).await?;
-        let Some(parent) = parent_page_id else {
-            return Ok(page);
-        };
-        let id = page
-            .id
-            .clone()
-            .ok_or_else(|| anyhow!("Docmost imported the page but returned no page ID"))?;
-        self.move_page(&id, Some(parent)).await.map_err(|e| {
-            anyhow!("Imported page `{id}` at the space root, but moving it under `{parent}` failed: {e:#}")
-        })
+        self.nest_imported(page, parent_page_id).await
     }
 
     /// Create an HTML page from a complete document (`POST /api/html-pages/create`). The

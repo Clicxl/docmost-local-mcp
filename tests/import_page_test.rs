@@ -8,12 +8,12 @@ fn imported() -> serde_json::Value {
 }
 
 #[tokio::test]
-async fn docx_import_sends_real_file_name_and_returns_id_and_title() {
+async fn import_sends_real_file_name_and_returns_id_and_title() {
     let harness = spawn_harness().await;
     harness.mock.on("/api/pages/import", 200, imported());
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("Quarterly Plan.DOCX");
-    std::fs::write(&path, "DOCX-BYTES-1").unwrap();
+    let path = dir.path().join("Quarterly Plan.MD");
+    std::fs::write(&path, "MD-BYTES-1").unwrap();
 
     let result = harness
         .call(
@@ -28,10 +28,10 @@ async fn docx_import_sends_real_file_name_and_returns_id_and_title() {
     let body = imports[0].multipart_text();
     assert!(body.contains("name=\"spaceId\"\r\n\r\nspace-1"), "{body}");
     assert!(
-        body.contains("name=\"file\"; filename=\"Quarterly Plan.DOCX\""),
+        body.contains("name=\"file\"; filename=\"Quarterly Plan.MD\""),
         "{body}"
     );
-    assert!(body.contains("DOCX-BYTES-1"));
+    assert!(body.contains("MD-BYTES-1"));
     let text = result.text();
     assert!(
         text.contains("page-new") && text.contains("Quarterly Plan"),
@@ -111,7 +111,7 @@ async fn unsupported_extension_fails_listing_allowed_ones_with_no_requests() {
         .expect_err("a .txt file must fail");
 
     let message = error.to_string();
-    for ext in [".md", ".html", ".docx", ".pdf"] {
+    for ext in [".md", ".html"] {
         assert!(message.contains(ext), "{message}");
     }
     assert!(harness.mock.requests().is_empty());
@@ -120,7 +120,7 @@ async fn unsupported_extension_fails_listing_allowed_ones_with_no_requests() {
 #[tokio::test]
 async fn missing_file_fails_naming_the_path_with_no_requests() {
     let harness = spawn_harness().await;
-    let missing = tempfile::tempdir().unwrap().path().join("gone.pdf");
+    let missing = tempfile::tempdir().unwrap().path().join("gone.md");
 
     let error = harness
         .try_call(
@@ -130,6 +130,29 @@ async fn missing_file_fails_naming_the_path_with_no_requests() {
         .await
         .expect_err("a missing file must fail");
 
-    assert!(error.to_string().contains("gone.pdf"), "{error}");
+    assert!(error.to_string().contains("gone.md"), "{error}");
+    assert!(harness.mock.requests().is_empty());
+}
+
+#[tokio::test]
+async fn docx_and_pdf_are_refused_naming_the_enterprise_module_with_no_requests() {
+    let harness = spawn_harness().await;
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["plan.docx", "plan.PDF"] {
+        let path = dir.path().join(name);
+        std::fs::write(&path, "bytes").unwrap();
+
+        let error = harness
+            .try_call(
+                "import_page",
+                json!({ "space_id": "space-1", "local_path": path.to_str().unwrap() }),
+            )
+            .await
+            .expect_err("docx/pdf must be refused");
+
+        let message = error.to_string();
+        assert!(message.contains("enterprise module"), "{message}");
+        assert!(message.contains(".md or .html"), "{message}");
+    }
     assert!(harness.mock.requests().is_empty());
 }

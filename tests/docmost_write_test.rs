@@ -337,36 +337,6 @@ async fn create_page_blank_markdown_falls_back_to_title_only() -> Result<()> {
 }
 
 #[tokio::test]
-async fn create_page_with_body_ignores_parent_page_id() -> Result<()> {
-    // Characterization test for a documented limitation: the import endpoint has no
-    // parent parameter, so a body-bearing create silently lands at the space root and
-    // `parent_page_id` is dropped. If this ever changes, update the tool docs/response.
-    let temp = TempDir::new()?;
-    let (client, state, _) = spawn(&temp).await?;
-
-    client
-        .create_page(
-            "space-1",
-            "Child?",
-            Some("body text"),
-            Some("parent-should-be-ignored"),
-        )
-        .await?;
-
-    // It went through import (not create), and the parent id is nowhere in the request.
-    let raw = last_multipart(&state, "import");
-    assert!(
-        !raw.contains("parent-should-be-ignored"),
-        "parent id must not leak into the import request:\n{raw}"
-    );
-    assert!(
-        state.json_bodies.lock().unwrap().is_empty(),
-        "body create must not hit the plain create endpoint"
-    );
-    Ok(())
-}
-
-#[tokio::test]
 async fn import_prepends_title_and_preserves_multiline_body() -> Result<()> {
     let temp = TempDir::new()?;
     let (client, state, _) = spawn(&temp).await?;

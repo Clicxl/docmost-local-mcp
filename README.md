@@ -65,7 +65,7 @@ If you run your own Docmost and want it available inside Cursor, Claude Desktop,
 - `lock_html_page`: lock a finished HTML page so only its author and workspace admins can change it; confirms the page is locked. Anyone else gets a plain "you can't change the lock" message
 - `unlock_html_page`: unlock an HTML page again; same permission rule as `lock_html_page`
 - `upload_file`: attach a local file (`local_path`) to a regular page (`page_id`). Returns the attachment ID and a file URL to reference in that page. Regular pages only: HTML pages strip relative `/api/files` sources, so embed their images through the HTML page tools. A missing local file fails naming the path before any request is sent
-- `import_page`: import a local `.md`, `.html`, `.docx` or `.pdf` file (`local_path`) as a new page in a space (`space_id`), optionally nested under `parent_page_id` (imported at the space root, then moved with the `move_page` logic). Returns the new page ID and title. Any other extension, or a missing file, fails before any request is sent
+- `import_page`: import a local `.md` or `.html` file (`local_path`) as a new page in a space (`space_id`), optionally nested under `parent_page_id` (imported at the space root, then moved with the `move_page` logic). Returns the new page ID and title. `.docx` and `.pdf` are refused because Docmost converts them only with its enterprise module. Any other extension, or a missing file, fails before any request is sent
 
 ## Roadmap
 
@@ -297,8 +297,8 @@ Inputs:
 
 When `markdown` is provided, the page body is sent through Docmost's **import** endpoint
 (`POST /api/pages/import`), which is the only mechanism that reliably persists page body
-content across Docmost versions (including older self-hosted servers). Pages created with
-a body land at the space root — `parent_page_id` is honored only for title-only pages.
+content across Docmost versions (including older self-hosted servers). The import lands at
+the space root, so with a `parent_page_id` the page is then moved under that parent.
 
 ### `update_page`
 

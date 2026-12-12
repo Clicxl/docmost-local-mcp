@@ -225,7 +225,11 @@ pub fn format_created_page(page: &DocmostPage, requested_title: &str) -> String 
         format!("Slug ID: {}", format_optional_id(page.slug_id.as_deref())),
         format!("Space ID: {}", format_optional_id(page.space_id.as_deref())),
     ];
-    lines.join("\n")
+    let mut text = lines.join("\n");
+    if let Some(parent) = page.parent_page_id.as_deref() {
+        text.push_str(&format!("\nParent page: `{parent}`"));
+    }
+    text
 }
 
 /// "1234 bytes (1.2 KB)".

@@ -48,7 +48,7 @@ impl DocmostMcpServer {
 
     #[tool(
         name = "import_page",
-        description = "Import a local .md, .html, .docx or .pdf file as a new Docmost page in a \
+        description = "Import a local .md or .html file as a new Docmost page in a \
                        space, optionally nested under a parent page. Returns the new page ID and \
                        title. Other file types and missing files fail before anything is sent.",
         annotations(

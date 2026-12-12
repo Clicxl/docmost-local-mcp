@@ -200,6 +200,12 @@ impl DocmostMcpServer {
             .as_deref()
             .map(|value| value.chars().take(10).collect::<String>())
             .unwrap_or_else(|| "Unknown".to_string());
+        let trash = page.deleted_at.as_deref().map_or(String::new(), |at| {
+            format!(
+                "\nIn trash: yes, since {}. Restore it from Docmost's trash to use it again.",
+                at.chars().take(10).collect::<String>()
+            )
+        });
 
         let lines = [
             title,
@@ -226,7 +232,7 @@ impl DocmostMcpServer {
                     .and_then(|creator| creator.name.as_deref())
                     .unwrap_or("Unknown")
             ),
-            format!("Last updated: {updated}"),
+            format!("Last updated: {updated}{trash}"),
             String::new(),
             "---".to_string(),
             String::new(),
